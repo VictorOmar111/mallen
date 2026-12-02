@@ -1679,12 +1679,36 @@ async fn render_checkout_page_with_state(state: Arc<AppState>, raw_ref: String) 
             if (exactEmp !== null) {{
                 sessPayload.exact_employee_count = exactEmp;
             }}
-            const res = await fetch("/api/checkout/session", {{
-                method: "POST",
-                headers: {{ "Content-Type": "application/json" }},
-                body: JSON.stringify(sessPayload)
-            }});
-            const sessionData = await res.json();
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlCoupon = (urlParams.get("coupon") || urlParams.get("cupon") || "").trim();
+            if (urlCoupon) {{
+                sessPayload.coupon_code = urlCoupon;
+            }}
+            let res;
+            try {{
+                res = await fetch("/api/checkout/session", {{
+                    method: "POST",
+                    headers: {{ "Content-Type": "application/json" }},
+                    body: JSON.stringify(sessPayload)
+                }});
+            }} catch (_) {{
+                alert("Error de conexión al iniciar el pago. Verifique su red e intente nuevamente.");
+                btn.disabled = false;
+                btn.textContent = origBtnText;
+                return;
+            }}
+            let sessionData = {{}};
+            try {{
+                sessionData = await res.json();
+            }} catch (_) {{
+                sessionData = {{}};
+            }}
+            if (!res.ok) {{
+                alert(sessionData.error || "No se pudo iniciar la sesión de pago. Verifique su cupón o intente nuevamente.");
+                btn.disabled = false;
+                btn.textContent = origBtnText;
+                return;
+            }}
 
             if (sessionData.checkout_url && sessionData.checkout_url.startsWith("https://checkout.stripe.com")) {{
                 window.location.href = sessionData.checkout_url;
