@@ -27,7 +27,7 @@ use worker_inegi_engine::engine::{
     },
     network::NetworkClientManager,
     osint_scanner::{run_deep_web_telemetry, OsintResult},
-    payment::{create_checkout_session_with_meta, StripeDisputeGuard},
+    payment::{create_checkout_session_with_coupon, StripeDisputeGuard},
     pdf_generator::generate_exit_intent_micro_pdf_with_session,
     risk_evaluator::evaluate_risk,
     sat_billing::{InvoiceData, SatBillingManager},
@@ -54,9 +54,34 @@ struct PaymentRequest {
     email: Option<String>,
     accepted_disclaimer: Option<bool>,
     #[serde(default)]
+    coupon_code: Option<String>,
+    #[serde(default)]
     exact_employee_count: Option<u32>,
     #[serde(default)]
     dossier: Option<LegalDossierInput>,
+}
+
+fn resolve_coupon_price_mxn(raw_coupon: Option<&str>, base_price_mxn: u32) -> Result<(u32, Option<String>), &'static str> {
+    let Some(raw) = raw_coupon else {
+        return Ok((base_price_mxn, None));
+    };
+    let code = raw.trim().to_ascii_uppercase();
+    if code.is_empty() {
+        return Ok((base_price_mxn, None));
+    }
+    let allowed_raw = std::env::var("MALLEN_PROMO_375_CODES")
+        .unwrap_or_else(|_| "WA375,CAMPO375".to_string());
+    let is_valid = allowed_raw
+        .split(',')
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .any(|valid| valid == code);
+
+    if is_valid {
+        Ok((375, Some(code)))
+    } else {
+        Err("Cupón inválido o no vigente")
+    }
 }
 
 #[derive(Serialize)]
@@ -1810,12 +1835,25 @@ async fn create_payment_session(
         }
     }
 
-    let session = create_checkout_session_with_meta(
+    let (final_price_mxn, applied_coupon) =
+        match resolve_coupon_price_mxn(payload.coupon_code.as_deref(), kit_price_mxn) {
+            Ok(v) => v,
+            Err(msg) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": msg})),
+                )
+                    .into_response();
+            }
+        };
+
+    let session = create_checkout_session_with_coupon(
         &state.http_client,
         &clean_tax,
-        kit_price_mxn,
+        final_price_mxn,
         meta_emp_count,
         meta_snap_hash.as_deref(),
+        applied_coupon.as_deref(),
     )
         .await
         .unwrap_or(worker_inegi_engine::engine::payment::CheckoutSession {
@@ -1903,7 +1941,7 @@ async fn handle_payment_webhook(
             .db
             .register_webhook_once(&event_id, Some(&tax_id))
             .await
-            .unwrap_or(true);
+            .unwrap_or(false);
         if !is_first_time {
             return (
                 StatusCode::OK,
@@ -1934,16 +1972,30 @@ async fn handle_payment_webhook(
             .and_then(|(m, _)| m.calibration_applied.dossier.codigo_postal_fiscal.clone())
             .unwrap_or_else(|| "06600".to_string());
 
+        let paid_amount_mxn = parsed["data"]["object"]["amount_total"]
+            .as_f64()
+            .map(|cents| (cents / 100.0 * 100.0).round() / 100.0)
+            .filter(|&v| v > 0.0)
+            .or_else(|| {
+                parsed["data"]["object"]["metadata"]["charged_amount_mxn"]
+                    .as_str()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|&v| v > 0.0)
+            })
+            .unwrap_or_else(|| {
+                std::env::var("MALLEN_KIT_PRICE_MXN")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|&v| v > 0.0)
+                    .unwrap_or(3000.00)
+            });
+
         let inv = InvoiceData {
             rfc_receptor: tax_bg.clone(),
             razon_social: emp.nombre.clone(),
             codigo_postal: cp_receptor,
             uso_cfdi: "G03".to_string(),
-            monto_total: std::env::var("MALLEN_KIT_PRICE_MXN")
-                .ok()
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .filter(|&v| v > 0.0)
-                .unwrap_or(3000.00),
+            monto_total: paid_amount_mxn,
             concepto: format!(
                 "Dictamen Pericial de Cumplimiento 360° y Kit de Blindaje Legal Personalizado ({})",
                 tax_bg

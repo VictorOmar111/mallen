@@ -42,6 +42,17 @@ pub async fn create_checkout_session_with_meta(
     emp_count: Option<u32>,
     snapshot_hash: Option<&str>,
 ) -> Result<CheckoutSession, String> {
+    create_checkout_session_with_coupon(client, prospect_id, amount_mxn, emp_count, snapshot_hash, None).await
+}
+
+pub async fn create_checkout_session_with_coupon(
+    client: &Client,
+    prospect_id: &str,
+    amount_mxn: u32,
+    emp_count: Option<u32>,
+    snapshot_hash: Option<&str>,
+    coupon_code: Option<&str>,
+) -> Result<CheckoutSession, String> {
     let secret_key = std::env::var("STRIPE_SECRET_KEY").unwrap_or_default();
     let base_url = std::env::var("MALLEN_BASE_URL").unwrap_or_else(|_| "https://mallen.lat".to_string());
 
@@ -53,7 +64,7 @@ pub async fn create_checkout_session_with_meta(
         });
     }
 
-    let amount_centavos = (amount_mxn.max(3000) as u64) * 100;
+    let amount_centavos = (amount_mxn.max(100) as u64) * 100;
     let mut params = vec![
         ("mode", "payment".to_string()),
         ("locale", "es-419".to_string()),
@@ -79,6 +90,13 @@ pub async fn create_checkout_session_with_meta(
         .filter(|s| !s.is_empty() && s.chars().count() <= 200 && !s.chars().any(|c| c.is_control()))
     {
         params.push(("metadata[snapshot_hash]", h.to_string()));
+    }
+    if let Some(c) = coupon_code
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 64 && !s.chars().any(|ch| ch.is_control()))
+    {
+        params.push(("metadata[coupon_code]", c.to_ascii_uppercase()));
+        params.push(("metadata[charged_amount_mxn]", amount_mxn.max(100).to_string()));
     }
 
     let resp = client
@@ -112,7 +130,9 @@ pub async fn create_checkout_session_with_meta(
 
 /// Verifica en tiempo real ante la API de Stripe si la sesión fue pagada (`payment_status == "paid"`).
 pub async fn verify_payment_status(client: &Client, session_id: &str) -> bool {
-    if session_id.starts_with("cs_live_sim_") || session_id.starts_with("cs_test_") {
+    let secret_key_env = std::env::var("STRIPE_SECRET_KEY").unwrap_or_default();
+    let is_mock_env = secret_key_env.trim().is_empty() || secret_key_env.starts_with("sk_test_mock");
+    if is_mock_env && (session_id.starts_with("cs_live_sim_") || session_id.starts_with("cs_test_")) {
         return true;
     }
 
