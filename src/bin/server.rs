@@ -1937,16 +1937,21 @@ async fn handle_payment_webhook(
         .to_uppercase();
 
     if event_id != "evt_simulated_local" {
-        let is_first_time = state
-            .db
-            .register_webhook_once(&event_id, Some(&tax_id))
-            .await
-            .unwrap_or(false);
-        if !is_first_time {
-            return (
-                StatusCode::OK,
-                Json(json!({"status": "ALREADY_PROCESSED_IDEMPOTENT", "event_id": event_id})),
-            );
+        match state.db.register_webhook_once(&event_id, Some(&tax_id)).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return (
+                    StatusCode::OK,
+                    Json(json!({"status": "ALREADY_PROCESSED_IDEMPOTENT", "event_id": event_id})),
+                );
+            }
+            Err(e) => {
+                eprintln!("[WEBHOOK] ERROR DB register_webhook_once({}): {}", event_id, e);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"status": "DB_ERROR_RETRY", "event_id": event_id})),
+                );
+            }
         }
     }
 
