@@ -480,3 +480,29 @@ html.light-mode a[aria-current="page"].mallen-nav-pill-active {
   border-color: #0284c7 !important;
   box-shadow: 0 0 0 1px rgba(2, 132, 199, 0.35), 0 1px 2px rgba(15, 23, 42, 0.08) !important;
 }
+
+/* === GPU 120FPS MOBILE LAMP OPTIMIZATION === */
+@media (max-width: 768px) {
+  #mallen-wall-lamp {
+    top: -220px !important;
+    left: -220px !important;
+    width: 440px !important;
+    height: 440px !important;
+    contain: strict;
+    background: radial-gradient(
+      circle,
+      rgba(var(--active-kelvin), 0.20) 0%,
+      rgba(var(--active-kelvin), 0.09) 35%,
+      rgba(var(--active-kelvin), 0.025) 60%,
+      transparent 74%
+    ) !important;
+  }
+  html.light-mode #mallen-wall-lamp {
+    background: radial-gradient(
+      circle,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(255, 255, 255, 0.55) 38%,
+      transparent 70%
+    ) !important;
+  }
+}

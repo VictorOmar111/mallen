@@ -633,7 +633,17 @@
   </div>
 </section>
 <script>
+window.__MALLEN_SYNC_SEQ = window.__MALLEN_SYNC_SEQ || 0;
+window.escHtml = window.escHtml || function(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
 window.runInstantLookup360 = async function(skipTopSync) {
+  var reqSeq = ++window.__MALLEN_SYNC_SEQ;
   var topRfcInput = document.getElementById('tax_id') || document.querySelector('input[placeholder*="RFC"]');
   var inp360 = document.getElementById('lookup-360-input');
   if (!skipTopSync && topRfcInput && inp360 && inp360.value.trim()) {
@@ -649,36 +659,38 @@ window.runInstantLookup360 = async function(skipTopSync) {
   try {
     var res = await fetch('/api/lookup?q=' + encodeURIComponent(inp.value.trim()));
     var d = await res.json();
+    if (reqSeq !== window.__MALLEN_SYNC_SEQ) return;
+    var esc = window.escHtml;
     var branchBadge = d.is_multi_branch_corp
-      ? '<span class="text-emerald-400 font-bold">CORPORATIVO MULTI-SUCURSAL (' + d.branch_count + ' establecimientos en padrón)</span>'
-      : '<span class="text-slate-300">Establecimiento en Padrón (' + d.branch_count + ' unidad registrada)</span>';
-    var gpsLine = d.longitud ? ('Coordenadas: ' + d.latitud + ', ' + d.longitud) : d.latitud;
+      ? '<span class="text-emerald-400 font-bold">CORPORATIVO MULTI-SUCURSAL (' + esc(d.branch_count) + ' establecimientos en padrón)</span>'
+      : '<span class="text-slate-300">Establecimiento en Padrón (' + esc(d.branch_count) + ' unidad registrada)</span>';
+    var gpsLine = d.longitud ? ('Coordenadas: ' + esc(d.latitud) + ', ' + esc(d.longitud)) : esc(d.latitud);
     box.innerHTML =
       '<div class="p-3.5 rounded-lg border border-slate-800 bg-slate-900/80 text-left">' +
         '<div class="text-slate-400 text-[10px] uppercase tracking-wider">ENTIDAD, GIRO SCIAN Y ESTRATO OFICIAL</div>' +
-        '<div class="font-bold text-sm mt-1">' + d.razon_social + '</div>' +
-        '<div class="text-blue-400 mt-1 font-bold">SCIAN ' + d.codigo_scian + ' • ' + (d.headcount_display_label || ('Estrato INEGI: ' + d.estrato_personal)) + '</div>' +
-        '<div class="text-[11px] text-amber-400/90 mt-1">' + (d.vemp_methodology_note || '') + '</div>' +
+        '<div class="font-bold text-sm mt-1">' + esc(d.razon_social) + '</div>' +
+        '<div class="text-blue-400 mt-1 font-bold">SCIAN ' + esc(d.codigo_scian) + ' • ' + esc(d.headcount_display_label || ('Estrato INEGI: ' + d.estrato_personal)) + '</div>' +
+        '<div class="text-[11px] text-amber-400/90 mt-1">' + esc(d.vemp_methodology_note || '') + '</div>' +
         '<div class="mt-1.5 text-[11px]">' + branchBadge + '</div>' +
       '</div>' +
       '<div class="p-3.5 rounded-lg border border-slate-800 bg-slate-900/80 text-left">' +
         '<div class="text-slate-400 text-[10px] uppercase tracking-wider">JURISDICCIÓN, ISN ESTATAL Y REGISTRO</div>' +
-        '<div class="font-bold mt-1">' + d.entidad_federativa + ' (' + d.municipio_alcaldia + ')</div>' +
+        '<div class="font-bold mt-1">' + esc(d.entidad_federativa) + ' (' + esc(d.municipio_alcaldia) + ')</div>' +
         (function() {
           if (d.headcount_source_type === 'PENDIENTE_CALIBRACION_CORPORATIVA' || !d.estimated_employees) {
-            return '<div class="text-amber-400 mt-1">ISN Estatal (Tasa ' + d.isn_rate_pct.toFixed(1) + '% — Pendiente calibrar nómina)</div>';
+            return '<div class="text-amber-400 mt-1">ISN Estatal (Tasa ' + Number(d.isn_rate_pct || 0).toFixed(1) + '% — Pendiente calibrar nómina)</div>';
           }
           var basisLbl = d.headcount_source_type === 'CALIBRADO_POR_USUARIO'
             ? 'sobre Nómina Conciliada'
             : (d.headcount_source_type === 'PADRON_GRANDES_CONTRIBUYENTES' ? 'sobre Plantilla Corporativa' : 'sobre Mediana Censal INEGI');
-          return '<div class="text-amber-400 mt-1">ISN Estatal (' + d.isn_rate_pct.toFixed(1) + '% ' + basisLbl + '): $' + d.isn_mensual_presunto_mxn.toLocaleString('en-US', {minimumFractionDigits:2}) + ' MXN/mes</div>';
+          return '<div class="text-amber-400 mt-1">ISN Estatal (' + Number(d.isn_rate_pct || 0).toFixed(1) + '% ' + basisLbl + '): $' + Number(d.isn_mensual_presunto_mxn || 0).toLocaleString('en-US', {minimumFractionDigits:2}) + ' MXN/mes</div>';
         })() +
         '<div class="text-[11px] text-slate-400 mt-1">' + gpsLine + '</div>' +
       '</div>' +
       '<div class="p-3.5 rounded-lg border border-slate-800 bg-slate-900/80 text-left">' +
         '<div class="text-slate-400 text-[10px] uppercase tracking-wider">ANTIGÜEDAD Y MARCO DE PROTECCIÓN CIVIL</div>' +
-        '<div class="font-bold text-emerald-400 mt-1">Referencia Registral: ' + d.fecha_alta_denue + ' (~' + d.antiguedad_estimada_anios + ' años)</div>' +
-        '<div class="text-[11px] text-slate-300 mt-1 leading-relaxed">' + d.ley_proteccion_civil_local + '</div>' +
+        '<div class="font-bold text-emerald-400 mt-1">Referencia Registral: ' + esc(d.fecha_alta_denue) + ' (~' + esc(d.antiguedad_estimada_anios) + ' años)</div>' +
+        '<div class="text-[11px] text-slate-300 mt-1 leading-relaxed">' + esc(d.ley_proteccion_civil_local) + '</div>' +
       '</div>';
     var sbxSlider = document.getElementById('sbx-emp-slider');
     if (sbxSlider && d.estimated_employees) {
@@ -1411,9 +1423,10 @@ window.runInstantLookup360 = async function(skipTopSync) {
     return response;
   };
 
-  // Redefinir runInstantLookup360 para que también dispare el Diagnóstico OSINT de arriba cuando el usuario busca desde abajo
+  // Redefinir runInstantLookup360 con requestId incremental y escape HTML seguro
   var prevLookupFn = window.runInstantLookup360;
   window.runInstantLookup360 = async function(skipTopScanTrigger) {
+    var reqSeq = ++window.__MALLEN_SYNC_SEQ;
     var inp = document.getElementById('lookup-360-input');
     var box = document.getElementById('lookup-360-result');
     if (!inp || !box || !inp.value.trim()) return;
@@ -1431,39 +1444,41 @@ window.runInstantLookup360 = async function(skipTopSync) {
     try {
       var res = await origFetch('/api/lookup?q=' + encodeURIComponent(qVal));
       var d = await res.json();
+      if (reqSeq !== window.__MALLEN_SYNC_SEQ) return;
+      var esc = window.escHtml;
       var branchBadge = d.is_multi_branch_corp
-        ? '<span class="text-emerald-400 font-bold">CORPORATIVO MULTI-SUCURSAL (' + d.branch_count + ' establecimientos en padrón)</span>'
-        : '<span class="text-slate-300">Establecimiento en Padrón (' + (d.branch_count || 1) + ' unidad registrada)</span>';
-      var gpsLine = d.longitud ? ('Registro/Ubicación: ' + d.latitud + ' • ' + d.longitud) : (d.latitud || 'Verificación Federal');
+        ? '<span class="text-emerald-400 font-bold">CORPORATIVO MULTI-SUCURSAL (' + esc(d.branch_count) + ' establecimientos en padrón)</span>'
+        : '<span class="text-slate-300">Establecimiento en Padrón (' + esc(d.branch_count || 1) + ' unidad registrada)</span>';
+      var gpsLine = d.longitud ? ('Registro/Ubicación: ' + esc(d.latitud) + ' • ' + esc(d.longitud)) : esc(d.latitud || 'Verificación Federal');
       var isnBlock = (function() {
         if (d.headcount_source_type === 'PENDIENTE_CALIBRACION_CORPORATIVA' || !d.estimated_employees) {
-          return '<div class="text-amber-400 mt-1">ISN Estatal (Tasa ' + d.isn_rate_pct.toFixed(1) + '% — Pendiente calibrar nómina)</div>';
+          return '<div class="text-amber-400 mt-1">ISN Estatal (Tasa ' + Number(d.isn_rate_pct || 0).toFixed(1) + '% — Pendiente calibrar nómina)</div>';
         }
         var basisLbl = d.headcount_source_type === 'CALIBRADO_POR_USUARIO'
           ? 'sobre Nómina Conciliada'
           : (d.headcount_source_type === 'PADRON_GRANDES_CONTRIBUYENTES' ? 'sobre Plantilla Corporativa' : 'sobre Mediana Censal INEGI');
-        return '<div class="text-amber-400 mt-1">ISN Estatal (' + d.isn_rate_pct.toFixed(1) + '% ' + basisLbl + '): $' + d.isn_mensual_presunto_mxn.toLocaleString('en-US', {minimumFractionDigits:2}) + ' MXN/mes</div>' +
-               (d.exact_vemp_fine_mxn > 0 ? '<div class="text-red-400 font-bold mt-1">Exposición VEMP (37 Vectores): $' + d.exact_vemp_fine_mxn.toLocaleString('en-US', {minimumFractionDigits:2}) + ' MXN (Score: ' + d.exact_risk_score + '/100)</div>' : '');
+        return '<div class="text-amber-400 mt-1">ISN Estatal (' + Number(d.isn_rate_pct || 0).toFixed(1) + '% ' + basisLbl + '): $' + Number(d.isn_mensual_presunto_mxn || 0).toLocaleString('en-US', {minimumFractionDigits:2}) + ' MXN/mes</div>' +
+               (d.exact_vemp_fine_mxn > 0 ? '<div class="text-red-400 font-bold mt-1">Exposición VEMP (37 Vectores): $' + Number(d.exact_vemp_fine_mxn).toLocaleString('en-US', {minimumFractionDigits:2}) + ' MXN (Score: ' + esc(d.exact_risk_score) + '/100)</div>' : '');
       })();
 
       box.innerHTML =
         '<div class="p-3.5 rounded-lg border border-slate-800 bg-slate-900/80 text-left">' +
           '<div class="text-slate-400 text-[10px] uppercase tracking-wider">ENTIDAD, GIRO SCIAN Y ESTRATO OFICIAL</div>' +
-          '<div class="font-bold text-sm mt-1">' + d.razon_social + '</div>' +
-          '<div class="text-blue-400 mt-1 font-bold">' + (d.codigo_scian ? ('SCIAN ' + d.codigo_scian + ' • ') : '') + (d.headcount_display_label || ('Estrato INEGI: ' + d.estrato_personal)) + '</div>' +
-          '<div class="text-[11px] text-amber-400/90 mt-1">' + (d.vemp_methodology_note || '') + '</div>' +
+          '<div class="font-bold text-sm mt-1">' + esc(d.razon_social) + '</div>' +
+          '<div class="text-blue-400 mt-1 font-bold">' + (d.codigo_scian ? ('SCIAN ' + esc(d.codigo_scian) + ' • ') : '') + esc(d.headcount_display_label || ('Estrato INEGI: ' + d.estrato_personal)) + '</div>' +
+          '<div class="text-[11px] text-amber-400/90 mt-1">' + esc(d.vemp_methodology_note || '') + '</div>' +
           '<div class="mt-1.5 text-[11px]">' + branchBadge + '</div>' +
         '</div>' +
         '<div class="p-3.5 rounded-lg border border-slate-800 bg-slate-900/80 text-left">' +
           '<div class="text-slate-400 text-[10px] uppercase tracking-wider">JURISDICCIÓN, ISN ESTATAL Y EXPOSICIÓN VEMP</div>' +
-          '<div class="font-bold mt-1">' + d.entidad_federativa + ' (' + d.municipio_alcaldia + ')</div>' +
+          '<div class="font-bold mt-1">' + esc(d.entidad_federativa) + ' (' + esc(d.municipio_alcaldia) + ')</div>' +
           isnBlock +
           '<div class="text-[11px] text-slate-400 mt-1">' + gpsLine + '</div>' +
         '</div>' +
         '<div class="p-3.5 rounded-lg border border-slate-800 bg-slate-900/80 text-left">' +
           '<div class="text-slate-400 text-[10px] uppercase tracking-wider">ANTIGÜEDAD Y MARCO DE PROTECCIÓN CIVIL</div>' +
-          '<div class="font-bold text-emerald-400 mt-1">Referencia Registral: ' + (d.fecha_alta_denue || 'Padrón Federal') + (d.antiguedad_estimada_anios ? (' (~' + d.antiguedad_estimada_anios + ' años)') : '') + '</div>' +
-          '<div class="text-[11px] text-slate-300 mt-1 leading-relaxed">' + d.ley_proteccion_civil_local + '</div>' +
+          '<div class="font-bold text-emerald-400 mt-1">Referencia Registral: ' + esc(d.fecha_alta_denue || 'Padrón Federal') + (d.antiguedad_estimada_anios ? (' (~' + esc(d.antiguedad_estimada_anios) + ' años)') : '') + '</div>' +
+          '<div class="text-[11px] text-slate-300 mt-1 leading-relaxed">' + esc(d.ley_proteccion_civil_local) + '</div>' +
         '</div>';
 
       // Aplicar a todos los paneles (Dossier superior + Simulador In Situ)

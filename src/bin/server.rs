@@ -167,6 +167,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/rag/ask", post(handle_rag_query))
         .route("/health", get(|| async { "OK" }))
         .route("/checkout", get(handle_checkout))
+        .route("/api/wa/incoming", axum::routing::post(handle_wa_incoming))
         .route("/checkout/:id", get(handle_checkout_path))
         .route("/api/checkout/session", post(create_payment_session))
         .route("/api/webhook/stripe", post(handle_payment_webhook))
@@ -1402,20 +1403,26 @@ async fn render_checkout_page_with_state(state: Arc<AppState>, raw_ref: String) 
     <title>Activación de Blindaje Corporativo — FIRMA MALLEN®</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <style>body {{ font-family: 'Inter', sans-serif; }} .font-mono-code {{ font-family: 'JetBrains Mono', monospace; }}</style>
-    <script src="/js/quantum-lights.js?v=2026.25" defer></script>
-<script src="/js/theme-init.js?v=2026.140"></script>    <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.77">
-  <script src="/js/theme-init.js?v=2026.128"></script>
-  <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.128">
+    <style>
+        html, body {{ overflow-x: hidden; max-width: 100vw; font-family: 'Inter', sans-serif; }}
+        .font-mono-code {{ font-family: 'JetBrains Mono', monospace; }}
+        #checkoutForm, #checkoutForm * {{ box-sizing: border-box; }}
+        #checkoutForm label, #checkoutForm p, #checkoutForm span, #checkoutForm div {{ min-width: 0; overflow-wrap: anywhere; word-break: break-word; }}
+        #btnPayNow {{ color: #ffffff !important; font-weight: 700 !important; letter-spacing: 0.02em; }}
+    </style>
+    <script src="/js/theme-init.js?v=2026.145"></script>
+    <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.145">
+    <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.145">
+    <script src="/js/quantum-lights.js?v=2026.145" defer></script>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen p-6 flex items-center justify-center selection:bg-blue-600 selection:text-white">
-    <div class="max-w-3xl w-full bg-white/[0.05] shadow-[0_8px_32px_rgba(0,0,0,0.5)] border border-white/15 p-8 rounded-2xl font-mono-code text-xs shadow-2xl">
+<body class="bg-slate-950 text-slate-100 min-h-screen p-2.5 sm:p-6 flex items-center justify-center selection:bg-blue-600 selection:text-white">
+    <div class="max-w-3xl w-full bg-white/[0.05] shadow-[0_8px_32px_rgba(0,0,0,0.5)] border border-white/15 p-4 sm:p-8 rounded-2xl text-sm shadow-2xl">
         <div class="flex justify-between items-center mb-6 pb-4 border-b border-white/15">
             <div>
                 <span class="text-xs font-bold text-blue-400 block uppercase">FIRMA MALLEN® • PASARELA CORPORATIVA 3D SECURE</span>
                 <span class="text-[10px] text-slate-500">Instrumentación Jurídica Personalizada + Pago 3D Secure + Sellado Criptográfico SHA-256</span>
             </div>
-            <a href="/" class="text-[10px] text-slate-400 hover:text-white transition">Volver al Portal</a>
+            <div class="flex items-center gap-2 shrink-0"><button type="button" data-mallen-theme-btn onclick="window.toggleMallenTheme()" class="px-2.5 py-1 rounded-lg border border-white/20 text-[11px] font-semibold text-slate-200 hover:border-white/50 transition">Modo Claro</button><a href="/" class="text-[11px] text-slate-400 hover:text-white transition">Portal</a></div>
         </div>
 
         <div class="bg-slate-950 border border-white/15 rounded-xl p-5 mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -1424,9 +1431,9 @@ async fn render_checkout_page_with_state(state: Arc<AppState>, raw_ref: String) 
                 <span class="text-sm font-bold text-white block mt-0.5">RFC: {ref_code} — Contingencia Auditada: <span class="text-red-400">${fine_formatted} MXN</span></span>
                 <span class="text-[10px] text-slate-400 block mt-1">Los datos públicos detectados por su RFC y sitio web se pre-cargan automáticamente abajo. Los campos que deje en blanco (como los datos de un proveedor específico para el Contrato Art. 69-B o los firmantes internos) se generarán con líneas jurídicas formales de llenado (____________________) para que pueda reutilizar sus contratos con múltiples proveedores.</span>
             </div>
-            <div class="text-right shrink-0">
-                <span class="text-xl font-extrabold text-white">$3,000.00</span>
-                <span class="text-[10px] text-slate-500 block">MXN (IVA Incluido)</span>
+            <div class="text-left sm:text-right shrink-0">
+                <span id="checkoutPriceMain" class="text-2xl font-extrabold text-white">$3,000.00</span>
+                <span id="checkoutPriceSub" class="text-[11px] text-slate-400 block">MXN (IVA Incluido)</span>
             </div>
         </div>
 
@@ -1438,7 +1445,7 @@ async fn render_checkout_page_with_state(state: Arc<AppState>, raw_ref: String) 
                         <span class="text-xs font-semibold uppercase text-emerald-400 block">Alcance de la Activación Patrimonial</span>
                         <h3 class="text-lg font-bold text-white">Expediente de Blindaje Legal Preventivo 360° Compilado para su Entidad</h3>
                     </div>
-                    <span class="font-mono-data text-xs px-3 py-1 rounded bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 font-bold">
+                    <span id="checkoutPriceBadge" class="font-mono-code text-xs px-3 py-1 rounded bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 font-bold">
                         Inversión Única: $3,000.00 MXN
                     </span>
                 </div>
@@ -1596,6 +1603,18 @@ async fn render_checkout_page_with_state(state: Arc<AppState>, raw_ref: String) 
     </div>
 
     <script>
+        (function initCheckoutCouponUI() {{
+            const p = new URLSearchParams(window.location.search);
+            const c = (p.get("coupon") || p.get("cupon") || "").trim().toUpperCase();
+            if (c === "WA375" || c === "CAMPO375") {{
+                const main = document.getElementById("checkoutPriceMain");
+                const sub = document.getElementById("checkoutPriceSub");
+                const badge = document.getElementById("checkoutPriceBadge");
+                if (main) main.innerHTML = '<span class="line-through text-slate-500 text-sm mr-1.5">$3,000</span><span class="text-emerald-400">$375.00</span>';
+                if (sub) sub.innerHTML = 'MXN (IVA Incluido) • <span class="text-emerald-400 font-bold">Cupón ' + c + ' activo</span>';
+                if (badge) badge.textContent = 'Tarifa Preferencial (' + c + '): $375.00 MXN';
+            }}
+        }})();
         async function processCheckoutPayment(e) {{
             e.preventDefault();
             const btn = document.getElementById("btnPayNow");
@@ -3173,4 +3192,276 @@ async fn handle_admin_telemetry(headers: axum::http::HeaderMap) -> impl axum::re
     .unwrap_or_else(|_| serde_json::json!({ "error": "TELEMETRY_TASK_JOIN_ERR" }));
 
     (axum::http::StatusCode::OK, axum::Json(report))
+}
+
+#[derive(serde::Deserialize)]
+struct WaIncomingPayload {
+    from: String,
+    #[allow(dead_code)]
+    jid: Option<String>,
+    text: String,
+}
+
+fn is_rfc_prefix_char(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '&'
+}
+
+fn extract_rfc_candidate(text: &str) -> Option<String> {
+    for raw in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '&')) {
+        let chars: Vec<char> = raw.chars().collect();
+        let prefix_len = match chars.len() {
+            12 => 3, // Persona Moral: 3 letras + 6 dígitos (YYMMDD) + 3 homoclave
+            13 => 4, // Persona Física: 4 letras + 6 dígitos (YYMMDD) + 3 homoclave
+            _ => continue,
+        };
+        let valid_prefix = chars[..prefix_len].iter().all(|&c| is_rfc_prefix_char(c));
+        let valid_date = chars[prefix_len..prefix_len + 6]
+            .iter()
+            .all(|c| c.is_ascii_digit());
+        let valid_homo = chars[prefix_len + 6..]
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric());
+
+        if valid_prefix && valid_date && valid_homo {
+            return Some(raw.to_uppercase());
+        }
+    }
+    None
+}
+
+fn resolve_wa_coupon(lower: &str) -> String {
+    if lower.contains("campo375") {
+        return "CAMPO375".to_string();
+    }
+    if lower.contains("wa375") {
+        return "WA375".to_string();
+    }
+    match std::env::var("WA_DEFAULT_COUPON") {
+        Ok(val) if val.trim().eq_ignore_ascii_case("CAMPO375") => "CAMPO375".to_string(),
+        _ => "WA375".to_string(),
+    }
+}
+
+fn rule_based_wa_reply(lower: &str, coupon: &str, checkout_url: &str) -> String {
+    let trimmed = lower.trim();
+    if lower.contains("estafa")
+        || lower.contains("fraude")
+        || lower.contains("falso")
+        || lower.contains("seguro")
+        || lower.contains("confiar")
+        || lower.contains("real")
+    {
+        format!(
+            "Totalmente entendible preguntar. El pago se procesa directo en la pasarela oficial de Stripe (3D Secure, no guardamos datos de tarjeta), emitimos factura CFDI 4.0 y puedes validar nuestra plataforma en https://mallen.lat.\n\nAquí puedes revisar todo antes de pagar:\n{}",
+            checkout_url
+        )
+    } else if lower.contains("datos")
+        || lower.contains("donde sacaron")
+        || lower.contains("dónde sacaron")
+        || lower.contains("mi numero")
+        || lower.contains("mi número")
+        || lower.contains("privacidad")
+        || lower.contains("denue")
+    {
+        "Tu contacto y giro empresarial provienen únicamente de directorios públicos oficiales (DENUE / INEGI y registros abiertos). No manejamos bases privadas; si prefieres que no te escribamos, solo dime \"baja\" y listo.".to_string()
+    } else if lower.contains("contador")
+        || lower.contains("abogado")
+        || lower.contains("despacho")
+        || lower.contains("ya tengo")
+    {
+        format!(
+            "Justo esto complementa a tu contador o abogado, no los sustituye. Les entrega el expediente preventivo ya armado (STPS, materialidad SAT 69-B y LFPDPPP) con plantillas editables listas para firma, ahorrándoles horas de redacción.\n\nCon {} queda en $375 MXN:\n{}",
+            coupon, checkout_url
+        )
+    } else if lower.contains("oxxo")
+        || lower.contains("transferencia")
+        || lower.contains("spei")
+        || lower.contains("efectivo")
+        || lower.contains("tarjeta")
+        || lower.contains("meses")
+        || lower.contains("msi")
+        || lower.contains("como pago")
+        || lower.contains("cómo pago")
+    {
+        format!(
+            "Dentro de la pasarela oficial de Stripe puedes pagar con tarjeta (débito/crédito), Meses sin Intereses, Apple/Google Pay o en efectivo en OXXO. El total con el código {} es de $375 MXN IVA incluido:\n{}",
+            coupon, checkout_url
+        )
+    } else if lower.contains("factura") || lower.contains("cfdi") || lower.contains("iva") {
+        format!(
+            "Sí, claro. Los $375 MXN ya incluyen IVA y te emitimos factura CFDI 4.0. Si me pasas tu RFC te mando el enlace precargado con tus datos, o puedes entrar directo aquí:\n{}",
+            checkout_url
+        )
+    } else if lower.contains("tarda")
+        || lower.contains("entrega")
+        || lower.contains("cuando")
+        || lower.contains("cuándo")
+        || lower.contains("formato")
+        || lower.contains("pdf")
+        || lower.contains("zip")
+    {
+        format!(
+            "La entrega es inmediata: en cuanto se confirma el pago descargas tu paquete ZIP con el dictamen completo (37 vectores), las plantillas jurídicas editables y el sello criptográfico SHA-256.\n\nEnlace con descuento {}:\n{}",
+            coupon, checkout_url
+        )
+    } else if lower.contains("barato")
+        || lower.contains("truco")
+        || lower.contains("por que 375")
+        || lower.contains("por qué 375")
+        || lower.contains("descuento")
+    {
+        format!(
+            "El precio regular en portal es de $3,000 MXN, pero el código {} aplica tarifa preferencial de $375 MXN (IVA incluido) porque tu empresa ya está pre-indexada y el flujo de entrega es 100% automatizado.\n\nAquí lo puedes activar:\n{}",
+            coupon, checkout_url
+        )
+    } else if lower.contains("llamar")
+        || lower.contains("llamada")
+        || lower.contains("hablar")
+        || lower.contains("persona")
+        || lower.contains("asesor")
+    {
+        format!(
+            "Para mantener la tarifa preferencial de $375 MXN todo el proceso es digital y por este chat. Cuéntame aquí mismo qué duda puntual tienes y te respondo directo, o revisa el detalle en:\n{}",
+            checkout_url
+        )
+    } else if lower.contains("que incluye")
+        || lower.contains("qué incluye")
+        || lower.contains("informacion")
+        || lower.contains("información")
+        || lower.contains("info")
+        || lower.contains("precio")
+        || lower.contains("costo")
+        || lower.contains("cuanto")
+        || lower.contains("cuánto")
+    {
+        format!(
+            "El Kit de Blindaje Preventivo (STPS, SAT 69-B y LFPDPPP) incluye:\n• Dictamen técnico completo (37 vectores)\n• Plantillas jurídicas editables listas para firma\n• Sello SHA-256 + factura CFDI 4.0\n\nCon el código {} queda hoy en $375 MXN (precio regular $3,000 MXN):\n{}",
+            coupon, checkout_url
+        )
+    } else if matches!(trimmed, "si" | "sí" | "si." | "sí." | "si!" | "sí!" | "ok" | "va")
+        || lower.contains("manda")
+        || lower.contains("pasa")
+        || lower.contains("link")
+        || lower.contains("enlace")
+        || lower.contains("interesa")
+    {
+        format!(
+            "Perfecto, aquí tienes el enlace con el cupón {} ya aplicado ($375 MXN IVA incluido):\n{}\n\nSi quieres que te salga precargado con los datos de tu empresa, respóndeme con tu RFC.",
+            coupon, checkout_url
+        )
+    } else {
+        format!(
+            "Hola, te escribo de Firma Mallen. Tenemos activo el código {} para que descargues el Kit de Blindaje Preventivo (STPS / SAT / Privacidad) en $375 MXN en lugar de $3,000 MXN.\n\nSi me pasas tu RFC te mando el enlace precargado, o puedes verlo directo aquí:\n{}",
+            coupon, checkout_url
+        )
+    }
+}
+
+async fn try_gemini_wa_reply(user_msg: &str, coupon: &str, checkout_url: &str) -> Option<String> {
+    let api_key = std::env::var("GEMINI_API_KEY").ok()?;
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return None;
+    }
+    let model = std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.8-flash".to_string());
+    let endpoint = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+        model, api_key
+    );
+
+    let system_prompt = format!(
+        "Eres el asesor comercial de FIRMA MALLEN (mallen.lat) atendiendo por WhatsApp en México. \
+        Reglas estrictas:\n\
+        1. Tono natural, cercano y profesional de México (sin sonar a robot, sin saludos exagerados, sin emojis excesivos).\n\
+        2. Respuestas cortas: máximo 3 a 4 líneas.\n\
+        3. Datos exactos (NUNCA inventes ni cambies cifras): Kit de Blindaje Preventivo (STPS, SAT Art. 69-B, IMSS/Privacidad LFPDPPP). Precio regular $3,000 MXN; con cupón {} queda en $375 MXN IVA incluido. Incluye dictamen de 37 vectores, plantillas editables listas para firma, sello SHA-256 y factura CFDI 4.0. Pago vía Stripe 3D Secure (tarjeta, MSI, OXXO, Apple/Google Pay). Entrega inmediata en ZIP al confirmar pago. Datos de contacto provienen de directorios públicos DENUE/INEGI.\n\
+        4. No sustituye al contador ni al abogado, les ahorra horas entregando el expediente listo.\n\
+        5. Cierra suavemente invitando a pasar su RFC o revisar el enlace: {}",
+        coupon, checkout_url
+    );
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .build()
+        .ok()?;
+
+    let body = serde_json::json!({
+        "system_instruction": { "parts": [{ "text": system_prompt }] },
+        "contents": [{ "role": "user", "parts": [{ "text": user_msg }] }],
+        "generationConfig": { "temperature": 0.4, "maxOutputTokens": 220 }
+    });
+
+    let resp = client.post(&endpoint).json(&body).send().await.ok()?;
+    if !resp.status().is_success() {
+        tracing::warn!("Gemini API HTTP {}", resp.status());
+        return None;
+    }
+    let v: serde_json::Value = resp.json().await.ok()?;
+    let text = v["candidates"][0]["content"]["parts"][0]["text"]
+        .as_str()?
+        .trim()
+        .to_string();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+async fn handle_wa_incoming(
+    headers: axum::http::HeaderMap,
+    axum::Json(payload): axum::Json<WaIncomingPayload>,
+) -> impl IntoResponse {
+    match std::env::var("BRIDGE_SHARED_TOKEN") {
+        Ok(expected) if !expected.trim().is_empty() => {
+            let provided = headers
+                .get("x-bridge-token")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if provided != expected.trim() {
+                return (
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    axum::Json(serde_json::json!({ "ok": false, "error": "Unauthorized" })),
+                );
+            }
+        }
+        _ => {
+            tracing::warn!("BRIDGE_SHARED_TOKEN no configurado: /api/wa/incoming acepta tráfico local sin token");
+        }
+    }
+
+    let msg = payload.text.trim();
+    let lower = msg.to_lowercase();
+    let coupon = resolve_wa_coupon(&lower);
+    let rfc_opt = extract_rfc_candidate(msg);
+    let checkout_url = match &rfc_opt {
+        Some(rfc) => format!("https://mallen.lat/checkout?ref={}&coupon={}", rfc, coupon),
+        None => format!("https://mallen.lat/checkout?coupon={}", coupon),
+    };
+
+    let (source, reply) = if lower.contains("no me interesa")
+        || lower.contains("no gracias")
+        || matches!(lower.as_str(), "baja" | "stop")
+        || lower.contains("dejen de")
+        || lower.contains("no molesten")
+    {
+        (
+            "rule_optout",
+            "Enterado, damos de baja tu número para no volver a escribirte. ¡Excelente día!".to_string(),
+        )
+    } else if let Some(rfc) = rfc_opt {
+        (
+            "rule_rfc",
+            format!(
+                "Listo, ya preparé el acceso para el RFC {} con el código {} activo ($375 MXN IVA incluido, precio regular $3,000 MXN).\n\nAquí puedes revisar y activar tu expediente:\n{}",
+                rfc, coupon, checkout_url
+            ),
+        )
+    } else if let Some(ai_reply) = try_gemini_wa_reply(msg, &coupon, &checkout_url).await {
+        ("gemini", ai_reply)
+    } else {
+        ("rule_fallback", rule_based_wa_reply(&lower, &coupon, &checkout_url))
+    };
+
+    tracing::info!("WA incoming from {} [{}]: replied ({} chars)", payload.from, source, reply.len());
+    (
+        axum::http::StatusCode::OK,
+        axum::Json(serde_json::json!({ "ok": true, "source": source, "coupon": coupon, "reply": reply })),
+    )
 }

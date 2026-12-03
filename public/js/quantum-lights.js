@@ -20,7 +20,7 @@
         return isLight ? dict.dark : dict.light;
     };
 
-    window.toggleMallenTheme = function () {
+    if (!window.toggleMallenTheme) window.toggleMallenTheme = function () {
         const root = document.documentElement;
         const isLight = root.classList.toggle("light-mode");
         try { localStorage.setItem("mallen_theme_mode", isLight ? "light" : "dark"); } catch (e) {}
@@ -234,25 +234,58 @@
             }
         }, { passive: true });
 
+        let smoothX = window.innerWidth * 0.5;
+        let smoothY = window.innerHeight * 0.35;
+        const isCoarsePointer = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+
         function renderPointerStep() {
-            rafScheduled = false;
+            const dx = pendingX - smoothX;
+            const dy = pendingY - smoothY;
+            const factor = isCoarsePointer ? 0.28 : 0.35;
+            smoothX += dx * factor;
+            smoothY += dy * factor;
+
             if (lamp) {
-                lamp.style.transform = "translate3d(" + pendingX + "px, " + pendingY + "px, 0)";
+                lamp.style.transform = "translate3d(" + smoothX.toFixed(1) + "px, " + smoothY.toFixed(1) + "px, 0)";
             }
-            if (lastCard && lastRect) {
-                lastCard.style.setProperty("--mouse-x", (pendingX - lastRect.left) + "px");
-                lastCard.style.setProperty("--mouse-y", (pendingY - lastRect.top) + "px");
+            if (!isCoarsePointer && lastCard && lastRect) {
+                lastCard.style.setProperty("--mouse-x", (smoothX - lastRect.left) + "px");
+                lastCard.style.setProperty("--mouse-y", (smoothY - lastRect.top) + "px");
+            }
+
+            if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+                requestAnimationFrame(renderPointerStep);
+            } else {
+                rafScheduled = false;
             }
         }
 
-        window.addEventListener("pointermove", function (ev) {
-            pendingX = ev.clientX;
-            pendingY = ev.clientY;
+        function scheduleLightMove(x, y) {
+            if (typeof x !== "number" || typeof y !== "number") return;
+            pendingX = x;
+            pendingY = y;
             if (!rafScheduled) {
                 rafScheduled = true;
                 requestAnimationFrame(renderPointerStep);
             }
+        }
+
+        window.addEventListener("pointermove", function (ev) {
+            scheduleLightMove(ev.clientX, ev.clientY);
         }, { passive: true });
+
+        window.addEventListener("pointerdown", function (ev) {
+            scheduleLightMove(ev.clientX, ev.clientY);
+        }, { passive: true });
+
+        function handleTouchLight(ev) {
+            if (ev.touches && ev.touches.length > 0) {
+                scheduleLightMove(ev.touches[0].clientX, ev.touches[0].clientY);
+            }
+        }
+
+        window.addEventListener("touchstart", handleTouchLight, { passive: true });
+        window.addEventListener("touchmove", handleTouchLight, { passive: true });
     }
 
     if (document.readyState === "loading") {
