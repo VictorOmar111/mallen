@@ -3357,43 +3357,92 @@ fn rule_based_wa_reply(lower: &str, coupon: &str, checkout_url: &str) -> String 
     }
 }
 
-async fn try_gemini_wa_reply(user_msg: &str, coupon: &str, checkout_url: &str) -> Option<String> {
-    let api_key = std::env::var("GEMINI_API_KEY").ok()?;
-    let api_key = api_key.trim();
-    if api_key.is_empty() {
-        return None;
+const WA_PROMO_PRICE_MXN: &str = "$375 MXN";
+const WA_REGULAR_PRICE_MXN: &str = "$3,000 MXN";
+const WA_CRM_DB_PATH: &str = "data/wa_crm.sqlite";
+
+fn wa_crm_conn() -> Option<rusqlite::Connection> {
+    let conn = rusqlite::Connection::open(WA_CRM_DB_PATH).ok()?;
+    let _ = conn.execute_batch(
+        "PRAGMA journal_mode=WAL;
+         CREATE TABLE IF NOT EXISTS wa_messages (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             phone TEXT NOT NULL,
+             role TEXT NOT NULL,
+             text TEXT NOT NULL,
+             created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+         );
+         CREATE INDEX IF NOT EXISTS idx_wa_messages_phone_id ON wa_messages(phone, id);
+         CREATE TABLE IF NOT EXISTS wa_optout (
+             phone TEXT PRIMARY KEY,
+             reason TEXT NOT NULL,
+             created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+         );"
+    );
+    Some(conn)
+}
+
+fn wa_is_opted_out(phone: &str) -> bool {
+    let Some(conn) = wa_crm_conn() else { return false };
+    conn.query_row(
+        "SELECT 1 FROM wa_optout WHERE phone = ?1 LIMIT 1",
+        rusqlite::params![phone],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+fn wa_mark_optout(phone: &str, reason: &str) {
+    if let Some(conn) = wa_crm_conn() {
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO wa_optout (phone, reason) VALUES (?1, ?2)",
+            rusqlite::params![phone, reason],
+        );
     }
-    let model = std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.8-flash".to_string());
+}
+
+fn wa_history_get(phone: &str) -> Vec<(String, String)> {
+    let Some(conn) = wa_crm_conn() else { return Vec::new() };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT role, text FROM wa_messages WHERE phone = ?1 ORDER BY id DESC LIMIT 8",
+    ) else {
+        return Vec::new();
+    };
+    let rows = stmt
+        .query_map(rusqlite::params![phone], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .ok();
+    let mut out: Vec<(String, String)> = match rows {
+        Some(iter) => iter.filter_map(|r| r.ok()).collect(),
+        None => Vec::new(),
+    };
+    out.reverse();
+    out
+}
+
+fn wa_history_push(phone: &str, role: &str, text: &str) {
+    if let Some(conn) = wa_crm_conn() {
+        let _ = conn.execute(
+            "INSERT INTO wa_messages (phone, role, text) VALUES (?1, ?2, ?3)",
+            rusqlite::params![phone, role, text],
+        );
+    }
+}
+
+async fn call_gemini_model(
+    client: &reqwest::Client,
+    model: &str,
+    api_key: &str,
+    body: &serde_json::Value,
+) -> Option<String> {
     let endpoint = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
         model, api_key
     );
-
-    let system_prompt = format!(
-        "Eres el asesor comercial de FIRMA MALLEN (mallen.lat) atendiendo por WhatsApp en México. \
-        Reglas estrictas:\n\
-        1. Tono natural, cercano y profesional de México (sin sonar a robot, sin saludos exagerados, sin emojis excesivos).\n\
-        2. Respuestas cortas: máximo 3 a 4 líneas.\n\
-        3. Datos exactos (NUNCA inventes ni cambies cifras): Kit de Blindaje Preventivo (STPS, SAT Art. 69-B, IMSS/Privacidad LFPDPPP). Precio regular $3,000 MXN; con cupón {} queda en $375 MXN IVA incluido. Incluye dictamen de 37 vectores, plantillas editables listas para firma, sello SHA-256 y factura CFDI 4.0. Pago vía Stripe 3D Secure (tarjeta, MSI, OXXO, Apple/Google Pay). Entrega inmediata en ZIP al confirmar pago. Datos de contacto provienen de directorios públicos DENUE/INEGI.\n\
-        4. No sustituye al contador ni al abogado, les ahorra horas entregando el expediente listo.\n\
-        5. Cierra suavemente invitando a pasar su RFC o revisar el enlace: {}",
-        coupon, checkout_url
-    );
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(4))
-        .build()
-        .ok()?;
-
-    let body = serde_json::json!({
-        "system_instruction": { "parts": [{ "text": system_prompt }] },
-        "contents": [{ "role": "user", "parts": [{ "text": user_msg }] }],
-        "generationConfig": { "temperature": 0.4, "maxOutputTokens": 220 }
-    });
-
-    let resp = client.post(&endpoint).json(&body).send().await.ok()?;
+    let resp = client.post(&endpoint).json(body).send().await.ok()?;
     if !resp.status().is_success() {
-        tracing::warn!("Gemini API HTTP {}", resp.status());
+        tracing::warn!("Gemini API ({}) HTTP {}", model, resp.status());
         return None;
     }
     let v: serde_json::Value = resp.json().await.ok()?;
@@ -3402,6 +3451,75 @@ async fn try_gemini_wa_reply(user_msg: &str, coupon: &str, checkout_url: &str) -
         .trim()
         .to_string();
     if text.is_empty() { None } else { Some(text) }
+}
+
+async fn try_gemini_wa_reply(
+    from: &str,
+    user_msg: &str,
+    coupon: &str,
+    checkout_url: &str,
+) -> Option<String> {
+    let api_key = std::env::var("GEMINI_API_KEY").ok()?;
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return None;
+    }
+    let primary_model = std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-2.5-flash".to_string());
+    let fallback_model = std::env::var("GEMINI_FALLBACK_MODEL").unwrap_or_else(|_| "gemini-2.5-flash-lite".to_string());
+
+    let system_prompt = format!(
+        "Eres un asesor senior de FIRMA MALLEN (mallen.lat) atendiendo por WhatsApp en México. \
+        Tu objetivo es brindar una atención impecable, generar confianza real y guiar al prospecto a activar su Kit de Blindaje Preventivo.\n\n\
+        ESTILO Y CONVERSIÓN:\n\
+        1. Habla como un profesional mexicano cercano y directo (tú/usted según cómo te hable el cliente). Sin saludos robóticos, sin repetir 'Hola' si ya vienen platicando, sin exagerar emojis.\n\
+        2. Respuestas cortas y escaneables: máximo 3 a 4 líneas por mensaje.\n\
+        3. Primero valida y responde exactamente lo que preguntó el cliente; luego aporta valor y cierra con UNA sola pregunta fácil de responder (micro-compromiso), como pedir su RFC para precargar el expediente o preguntar si prefiere tarjeta u OXXO.\n\
+        4. No repitas el enlace en cada mensaje si ya se compartió recientemente en el historial, a menos que el cliente lo pida o esté listo para pagar.\n\
+        5. Si el cliente muestra desconfianza, baja la presión: explica que puede revisar el detalle antes de pagar, que el cobro es vía Stripe 3D Secure y que incluye factura CFDI 4.0.\n\n\
+        DATOS EXACTOS (NUNCA inventes precios, plazos ni promesas legales):\n\
+        - Producto: Kit de Blindaje Preventivo (cumplimiento STPS, materialidad SAT Art. 69-B y privacidad LFPDPPP).\n\
+        - Incluye: Dictamen técnico de 37 vectores, plantillas jurídicas editables listas para firma, sello criptográfico SHA-256 y factura CFDI 4.0.\n\
+        - Precio: Regular {}; con cupón {} queda hoy en {} (IVA incluido).\n\
+        - Pago y entrega: Stripe 3D Secure (tarjeta débito/crédito, MSI, Apple/Google Pay y efectivo en OXXO). Descarga inmediata en ZIP al confirmar pago.\n\
+        - Objeción 'ya tengo contador/abogado': No los sustituye; les ahorra horas entregando el expediente preventivo ya estructurado.\n\
+        - Origen de datos: Directorios empresariales públicos (DENUE / INEGI).\n\
+        - Enlace de checkout activo: {}",
+        WA_REGULAR_PRICE_MXN, coupon, WA_PROMO_PRICE_MXN, checkout_url
+    );
+
+    let mut contents: Vec<serde_json::Value> = wa_history_get(from)
+        .into_iter()
+        .map(|(role, txt)| {
+            serde_json::json!({
+                "role": role,
+                "parts": [{ "text": txt }]
+            })
+        })
+        .collect();
+
+    contents.push(serde_json::json!({
+        "role": "user",
+        "parts": [{ "text": user_msg }]
+    }));
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .ok()?;
+
+    let body = serde_json::json!({
+        "system_instruction": { "parts": [{ "text": system_prompt }] },
+        "contents": contents,
+        "generationConfig": { "temperature": 0.45, "maxOutputTokens": 260 }
+    });
+
+    if let Some(reply) = call_gemini_model(&client, &primary_model, api_key, &body).await {
+        return Some(reply);
+    }
+    if fallback_model != primary_model {
+        return call_gemini_model(&client, &fallback_model, api_key, &body).await;
+    }
+    None
 }
 
 async fn handle_wa_incoming(
@@ -3426,8 +3544,18 @@ async fn handle_wa_incoming(
         }
     }
 
+    let phone = payload.from.trim();
     let msg = payload.text.trim();
     let lower = msg.to_lowercase();
+
+    if wa_is_opted_out(phone) {
+        tracing::info!("WA incoming from {} [opted_out]: ignored", phone);
+        return (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "ok": true, "source": "opted_out", "reply": "" })),
+        );
+    }
+
     let coupon = resolve_wa_coupon(&lower);
     let rfc_opt = extract_rfc_candidate(msg);
     let checkout_url = match &rfc_opt {
@@ -3441,6 +3569,7 @@ async fn handle_wa_incoming(
         || lower.contains("dejen de")
         || lower.contains("no molesten")
     {
+        wa_mark_optout(phone, msg);
         (
             "rule_optout",
             "Enterado, damos de baja tu número para no volver a escribirte. ¡Excelente día!".to_string(),
@@ -3449,17 +3578,20 @@ async fn handle_wa_incoming(
         (
             "rule_rfc",
             format!(
-                "Listo, ya preparé el acceso para el RFC {} con el código {} activo ($375 MXN IVA incluido, precio regular $3,000 MXN).\n\nAquí puedes revisar y activar tu expediente:\n{}",
-                rfc, coupon, checkout_url
+                "Listo, ya preparé el acceso para el RFC {} con el código {} activo ({} IVA incluido, precio regular {}).\n\nAquí puedes revisar y activar tu expediente:\n{}",
+                rfc, coupon, WA_PROMO_PRICE_MXN, WA_REGULAR_PRICE_MXN, checkout_url
             ),
         )
-    } else if let Some(ai_reply) = try_gemini_wa_reply(msg, &coupon, &checkout_url).await {
+    } else if let Some(ai_reply) = try_gemini_wa_reply(phone, msg, &coupon, &checkout_url).await {
         ("gemini", ai_reply)
     } else {
         ("rule_fallback", rule_based_wa_reply(&lower, &coupon, &checkout_url))
     };
 
-    tracing::info!("WA incoming from {} [{}]: replied ({} chars)", payload.from, source, reply.len());
+    wa_history_push(phone, "user", msg);
+    wa_history_push(phone, "model", &reply);
+
+    tracing::info!("WA incoming from {} [{}]: replied ({} chars)", phone, source, reply.len());
     (
         axum::http::StatusCode::OK,
         axum::Json(serde_json::json!({ "ok": true, "source": source, "coupon": coupon, "reply": reply })),
