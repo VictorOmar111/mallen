@@ -597,3 +597,162 @@ impl DbState {
     }
 
 }
+
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgencyAccount {
+    pub api_key: String,
+    pub partner_name: String,
+    pub email: String,
+    pub plan: String,
+    pub credits_remaining: i64,
+    pub trial_expires_at: i64,
+    pub active: bool,
+}
+
+impl DbState {
+    pub async fn get_agency_account(
+        &self,
+        api_key: &str,
+    ) -> Result<Option<AgencyAccount>, sqlx::Error> {
+        let key = api_key.trim();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        let row = sqlx::query(
+            "SELECT api_key,
+                    COALESCE(partner_name, '') AS partner_name,
+                    COALESCE(email, '') AS email,
+                    COALESCE(plan, 'trial_30d') AS plan,
+                    COALESCE(credits_remaining, 0) AS credits_remaining,
+                    COALESCE(trial_expires_at, 0) AS trial_expires_at,
+                    COALESCE(active, 0) AS active
+             FROM agency_accounts WHERE api_key = ?1 LIMIT 1",
+        )
+        .bind(key)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|r| AgencyAccount {
+            api_key: r.try_get::<String, _>("api_key").unwrap_or_default(),
+            partner_name: r.try_get::<String, _>("partner_name").unwrap_or_default(),
+            email: r.try_get::<String, _>("email").unwrap_or_default(),
+            plan: r.try_get::<String, _>("plan").unwrap_or_default(),
+            credits_remaining: r.try_get::<i64, _>("credits_remaining").unwrap_or(0),
+            trial_expires_at: r.try_get::<i64, _>("trial_expires_at").unwrap_or(0),
+            active: r.try_get::<i64, _>("active").unwrap_or(0) != 0,
+        }))
+    }
+
+    pub async fn check_agency_access(
+        &self,
+        api_key: &str,
+        tax_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        let key = api_key.trim();
+        let clean_tax = tax_id.trim().to_uppercase();
+        if key.is_empty() || clean_tax.is_empty() {
+            return Ok(None);
+        }
+        let Some(acc) = self.get_agency_account(key).await? else {
+            return Ok(None);
+        };
+        let now_ts = Utc::now().timestamp();
+        if !acc.active || acc.trial_expires_at < now_ts {
+            return Ok(None);
+        }
+
+        let existing = sqlx::query(
+            "SELECT 1 FROM agency_jobs WHERE api_key = ?1 AND tax_id = ?2 LIMIT 1",
+        )
+        .bind(key)
+        .bind(&clean_tax)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        if existing.is_some() || acc.credits_remaining > 0 {
+            return Ok(Some(acc.partner_name));
+        }
+        Ok(None)
+    }
+
+    pub async fn commit_agency_credit(
+        &self,
+        api_key: &str,
+        tax_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let key = api_key.trim();
+        let clean_tax = tax_id.trim().to_uppercase();
+        if key.is_empty() || clean_tax.is_empty() {
+            return Ok(false);
+        }
+
+        let mut tx = self.pool.begin().await?;
+
+        let existing = sqlx::query(
+            "SELECT 1 FROM agency_jobs WHERE api_key = ?1 AND tax_id = ?2 LIMIT 1",
+        )
+        .bind(key)
+        .bind(&clean_tax)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if existing.is_some() {
+            tx.commit().await?;
+            return Ok(true);
+        }
+
+        let now_ts = Utc::now().timestamp();
+        let upd = sqlx::query(
+            "UPDATE agency_accounts
+             SET credits_remaining = credits_remaining - 1
+             WHERE api_key = ?1
+               AND COALESCE(credits_remaining, 0) > 0
+               AND COALESCE(active, 0) != 0
+               AND COALESCE(trial_expires_at, 0) >= ?2",
+        )
+        .bind(key)
+        .bind(now_ts)
+        .execute(&mut *tx)
+        .await?;
+
+        if upd.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        sqlx::query(
+            "INSERT OR IGNORE INTO agency_jobs (api_key, tax_id) VALUES (?1, ?2)",
+        )
+        .bind(key)
+        .bind(&clean_tax)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    pub async fn list_agency_jobs(
+        &self,
+        api_key: &str,
+    ) -> Result<Vec<(String, i64)>, sqlx::Error> {
+        let rows = sqlx::query(
+            "SELECT tax_id, COALESCE(created_at, 0) AS created_at
+             FROM agency_jobs
+             WHERE api_key = ?1 ORDER BY created_at DESC LIMIT 50",
+        )
+        .bind(api_key.trim())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                (
+                    r.try_get::<String, _>("tax_id").unwrap_or_default(),
+                    r.try_get::<i64, _>("created_at").unwrap_or(0),
+                )
+            })
+            .collect())
+    }
+}
