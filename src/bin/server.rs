@@ -59,6 +59,10 @@ struct PaymentRequest {
     exact_employee_count: Option<u32>,
     #[serde(default)]
     dossier: Option<LegalDossierInput>,
+    #[serde(default)]
+    jurisdiction: Option<String>,
+    #[serde(default)]
+    locale: Option<String>,
 }
 
 fn resolve_coupon_price_mxn(raw_coupon: Option<&str>, base_price_mxn: u32) -> Result<(u32, Option<String>), &'static str> {
@@ -163,7 +167,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/calibrate", post(handle_live_scan))
         .route("/api/dossier/save", post(handle_save_dossier))
         .route("/api/micro_scan/:tax_id", get(handle_exit_intent_micro_pdf))
+        .route("/api/dach/kit/:tax_id", get(handle_dach_kit_zip))
         .route("/api/v1/partner/batch_scan", post(handle_partner_batch_scan))
+        .route("/despacho", get(handle_despacho_portal))
+        .route("/api/agency/me", get(handle_agency_me))
         .route("/api/rag/ask", post(handle_rag_query))
         .route("/health", get(|| async { "OK" }))
         .route("/checkout", get(handle_checkout))
@@ -192,6 +199,265 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 // =============================================================================
 
 async fn handle_live_scan(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ScanRequest>,
+) -> axum::response::Response {
+    let jur = req
+        .jurisdiction
+        .as_deref()
+        .unwrap_or("MX")
+        .trim()
+        .to_uppercase();
+    if jur == "DE" {
+        return handle_live_scan_de(state, req).await.into_response();
+    }
+    if jur == "AT" {
+        return handle_live_scan_at(state, req).await.into_response();
+    }
+    if jur == "CH" {
+        return handle_live_scan_ch(state, req).await.into_response();
+    }
+    handle_live_scan_mx(State(state), Json(req)).await.into_response()
+}
+
+fn is_valid_dach_tax_id(jur: &str, raw_tax: &str) -> bool {
+    let t = raw_tax.trim().to_uppercase();
+    if t.is_empty() {
+        return false;
+    }
+    match jur {
+        "DE" => {
+            let rest = t.strip_prefix("DE").unwrap_or("");
+            rest.len() == 9 && rest.chars().all(|c| c.is_ascii_digit())
+        }
+        "AT" => {
+            let rest = t.strip_prefix("ATU").unwrap_or("");
+            rest.len() == 8 && rest.chars().all(|c| c.is_ascii_digit())
+        }
+        "CH" => {
+            let digits: String = t
+                .strip_prefix("CHE")
+                .unwrap_or("")
+                .chars()
+                .filter(|c| c.is_ascii_digit())
+                .collect();
+            t.starts_with("CHE") && digits.len() == 9
+        }
+        _ => false,
+    }
+}
+
+async fn handle_live_scan_de(
+    _state: Arc<AppState>,
+    req: ScanRequest,
+) -> impl IntoResponse {
+    let raw_tax = req.tax_id.trim().to_uppercase();
+    if !is_valid_dach_tax_id("DE", &raw_tax) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "Ungültige Steuer-/UID-Nummer für die gewählte Jurisdiktion.",
+                "code": "INVALID_DACH_TAX_ID",
+                "jurisdiction": "DE"
+            })),
+        )
+            .into_response();
+    }
+    let razon = req
+        .razon_social_override
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| raw_tax.clone());
+    let emp_count = req.calibration.exact_employee_count.unwrap_or(5);
+
+    let http_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    let osint = worker_inegi_engine::engine::osint_scanner::run_osint_scan(
+        &http_client,
+        req.domain.as_deref(),
+        &razon,
+    )
+    .await;
+
+    let eval = worker_inegi_engine::engine::rules_dach::de::evaluate_germany(
+        &raw_tax,
+        &osint,
+        emp_count,
+    );
+
+    let mut hasher = Sha256::new();
+    hasher.update(
+        format!(
+            "MALLEN_DACH_DE_2026::{}:{}:{:.2}",
+            raw_tax, razon, eval.total_estimated_fine_eur
+        )
+        .as_bytes(),
+    );
+    let audit_sha256_hash = format!("{:x}", hasher.finalize());
+
+    Json(serde_json::json!({
+        "jurisdiction": "DE",
+        "locale": req.locale.unwrap_or_else(|| "de-DE".to_string()),
+        "currency": "EUR",
+        "tax_id": raw_tax,
+        "razon_social": razon,
+        "estimated_employees": emp_count,
+        "kmu_factor": eval.kmu_factor,
+        "risk_score": eval.risk_score,
+        "min_fine_eur": eval.min_fine_eur,
+        "total_estimated_fine_eur": eval.total_estimated_fine_eur,
+        "max_fine_eur": eval.max_fine_eur,
+        "findings": eval.findings,
+        "osint": osint,
+        "audit_sha256_hash": audit_sha256_hash,
+        "timestamp_utc": Utc::now().to_rfc3339()
+    })).into_response()
+}
+
+async fn handle_live_scan_at(
+    _state: Arc<AppState>,
+    req: ScanRequest,
+) -> impl IntoResponse {
+    let raw_tax = req.tax_id.trim().to_uppercase();
+    if !is_valid_dach_tax_id("AT", &raw_tax) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "Ungültige Steuer-/UID-Nummer für die gewählte Jurisdiktion.",
+                "code": "INVALID_DACH_TAX_ID",
+                "jurisdiction": "AT"
+            })),
+        )
+            .into_response();
+    }
+    let razon = req
+        .razon_social_override
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| raw_tax.clone());
+    let emp_count = req.calibration.exact_employee_count.unwrap_or(5);
+
+    let http_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    let osint = worker_inegi_engine::engine::osint_scanner::run_osint_scan(
+        &http_client,
+        req.domain.as_deref(),
+        &razon,
+    )
+    .await;
+
+    let eval = worker_inegi_engine::engine::rules_dach::at::evaluate_austria(
+        &raw_tax,
+        &osint,
+        emp_count,
+    );
+
+    let mut hasher = Sha256::new();
+    hasher.update(
+        format!(
+            "MALLEN_DACH_AT_2026::{}:{}:{:.2}",
+            raw_tax, razon, eval.total_estimated_fine_eur
+        )
+        .as_bytes(),
+    );
+    let audit_sha256_hash = format!("{:x}", hasher.finalize());
+
+    Json(serde_json::json!({
+        "jurisdiction": "AT",
+        "locale": req.locale.unwrap_or_else(|| "de-AT".to_string()),
+        "currency": "EUR",
+        "tax_id": raw_tax,
+        "razon_social": razon,
+        "estimated_employees": emp_count,
+        "kmu_factor": eval.kmu_factor,
+        "risk_score": eval.risk_score,
+        "min_fine_eur": eval.min_fine_eur,
+        "total_estimated_fine_eur": eval.total_estimated_fine_eur,
+        "max_fine_eur": eval.max_fine_eur,
+        "findings": eval.findings,
+        "osint": osint,
+        "audit_sha256_hash": audit_sha256_hash,
+        "timestamp_utc": Utc::now().to_rfc3339()
+    })).into_response()
+}
+
+async fn handle_live_scan_ch(
+    _state: Arc<AppState>,
+    req: ScanRequest,
+) -> impl IntoResponse {
+    let raw_tax = req.tax_id.trim().to_uppercase();
+    if !is_valid_dach_tax_id("CH", &raw_tax) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "Ungültige Steuer-/UID-Nummer für die gewählte Jurisdiktion.",
+                "code": "INVALID_DACH_TAX_ID",
+                "jurisdiction": "CH"
+            })),
+        )
+            .into_response();
+    }
+    let razon = req
+        .razon_social_override
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| raw_tax.clone());
+    let emp_count = req.calibration.exact_employee_count.unwrap_or(5);
+
+    let http_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    let osint = worker_inegi_engine::engine::osint_scanner::run_osint_scan(
+        &http_client,
+        req.domain.as_deref(),
+        &razon,
+    )
+    .await;
+
+    let eval = worker_inegi_engine::engine::rules_dach::ch::evaluate_switzerland(
+        &raw_tax,
+        &osint,
+        emp_count,
+    );
+
+    let mut hasher = Sha256::new();
+    hasher.update(
+        format!(
+            "MALLEN_DACH_CH_2026::{}:{}:{:.2}",
+            raw_tax, razon, eval.total_estimated_fine_chf
+        )
+        .as_bytes(),
+    );
+    let audit_sha256_hash = format!("{:x}", hasher.finalize());
+
+    Json(serde_json::json!({
+        "jurisdiction": "CH",
+        "locale": req.locale.unwrap_or_else(|| "de-CH".to_string()),
+        "currency": "CHF",
+        "tax_id": raw_tax,
+        "razon_social": razon,
+        "estimated_employees": emp_count,
+        "kmu_factor": eval.kmu_factor,
+        "risk_score": eval.risk_score,
+        "min_fine_chf": eval.min_fine_chf,
+        "total_estimated_fine_chf": eval.total_estimated_fine_chf,
+        "max_fine_chf": eval.max_fine_chf,
+        "findings": eval.findings,
+        "osint": osint,
+        "audit_sha256_hash": audit_sha256_hash,
+        "timestamp_utc": Utc::now().to_rfc3339()
+    })).into_response()
+}
+
+async fn handle_live_scan_mx(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ScanRequest>,
 ) -> impl IntoResponse {
@@ -714,12 +980,303 @@ async fn handle_save_dossier(
     Json(json!({"status": "DOSSIER_SAVED", "tax_id": clean_tax}))
 }
 
+async fn resolve_dach_company(
+    jurisdiction: &str,
+    clean_tax: &str,
+) -> worker_inegi_engine::engine::rules_dach::registry_dach::DachCompanyInfo {
+    let reg_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    worker_inegi_engine::engine::rules_dach::registry_dach::enrich_dach_company(
+        &reg_client,
+        jurisdiction,
+        clean_tax,
+    )
+    .await
+}
+
+async fn handle_dach_kit_zip(
+    headers: HeaderMap,
+    Path(tax_id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> impl IntoResponse {
+    let is_prod = std::env::var("MALLEN_ENV")
+        .map(|v| v.trim().eq_ignore_ascii_case("production"))
+        .unwrap_or(false);
+
+    let smoke_secret_ok = match std::env::var("MALLEN_SMOKE_SECRET") {
+        Ok(sec) if !sec.trim().is_empty() => headers
+            .get("x-mallen-smoke-key")
+            .and_then(|v| v.to_str().ok())
+            .map(|k| k == sec.trim())
+            .unwrap_or(false),
+        _ => !is_prod,
+    };
+
+    let is_local_smoke = q.get("smoke_local").map(|v| v == "1").unwrap_or(false)
+        && smoke_secret_ok
+        && headers.get("x-forwarded-for").is_none()
+        && headers.get("x-real-ip").is_none()
+        && headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(|h| h.starts_with("127.0.0.1") || h.starts_with("localhost"))
+            .unwrap_or(false);
+
+    let verified_sid = if is_local_smoke {
+        "smoke_local".to_string()
+    } else {
+        let session_id = q
+            .get("session_id")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+        let Some(sid) = session_id else {
+            return (
+                StatusCode::PAYMENT_REQUIRED,
+                Json(json!({
+                    "error": "Zahlung erforderlich: Gültige Stripe session_id fehlt.",
+                    "code": "PAYMENT_REQUIRED"
+                })),
+            )
+                .into_response();
+        };
+
+        let stripe_key = std::env::var("STRIPE_SECRET_KEY").unwrap_or_default();
+        let allow_mock = !is_prod
+            && (stripe_key.trim().is_empty() || stripe_key.starts_with("sk_test_mock"))
+            && sid.starts_with("cs_live_sim_");
+
+        let paid = if allow_mock {
+            true
+        } else if stripe_key.trim().is_empty() {
+            false
+        } else {
+            let pay_client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(8))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
+            worker_inegi_engine::engine::payment::verify_payment_status(&pay_client, sid).await
+        };
+
+        if !paid {
+            return (
+                StatusCode::PAYMENT_REQUIRED,
+                Json(json!({
+                    "error": "Stripe-Zahlung nicht bestätigt oder ungültige session_id.",
+                    "code": "PAYMENT_NOT_VERIFIED"
+                })),
+            )
+                .into_response();
+        }
+        sid.to_string()
+    };
+
+    let jur = q
+        .get("jurisdiction")
+        .map(|s| s.trim().to_uppercase())
+        .filter(|j| matches!(j.as_str(), "DE" | "AT" | "CH"))
+        .unwrap_or_else(|| "DE".to_string());
+    let clean_tax = tax_id.trim().to_uppercase();
+    let emp_count: u32 = q
+        .get("emp")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| (1..=50000).contains(&v))
+        .unwrap_or(15);
+
+    let domain_param = q.get("domain").map(|s| s.trim()).filter(|s| !s.is_empty());
+    let osint = if let Some(dom) = domain_param {
+        let http_client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(6))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        worker_inegi_engine::engine::osint_scanner::run_osint_scan(&http_client, Some(dom), &clean_tax).await
+    } else {
+        OsintResult::default()
+    };
+    let company_info = resolve_dach_company(&jur, &clean_tax).await;
+
+    let (currency, risk_score, total_fine, pdf_findings) = if jur == "CH" {
+        let ev = worker_inegi_engine::engine::rules_dach::ch::evaluate_switzerland(&clean_tax, &osint, emp_count);
+        let list: Vec<worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding> = ev.findings.iter().map(|f| {
+            worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding {
+                code: f.code.clone(),
+                title: f.title.clone(),
+                legal_basis: f.legal_basis.clone(),
+                agency: f.agency.clone(),
+                severity: f.severity.clone(),
+                fine_formatted: format!("{:.2} CHF", f.estimated_fine_chf),
+            }
+        }).collect();
+        ("CHF", ev.risk_score, ev.total_estimated_fine_chf, list)
+    } else if jur == "AT" {
+        let ev = worker_inegi_engine::engine::rules_dach::at::evaluate_austria(&clean_tax, &osint, emp_count);
+        let list: Vec<worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding> = ev.findings.iter().map(|f| {
+            worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding {
+                code: f.code.clone(),
+                title: f.title.clone(),
+                legal_basis: f.legal_basis.clone(),
+                agency: f.agency.clone(),
+                severity: f.severity.clone(),
+                fine_formatted: format!("{:.2} EUR", f.estimated_fine_eur),
+            }
+        }).collect();
+        ("EUR", ev.risk_score, ev.total_estimated_fine_eur, list)
+    } else {
+        let ev = worker_inegi_engine::engine::rules_dach::de::evaluate_germany(&clean_tax, &osint, emp_count);
+        let list: Vec<worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding> = ev.findings.iter().map(|f| {
+            worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding {
+                code: f.code.clone(),
+                title: f.title.clone(),
+                legal_basis: f.legal_basis.clone(),
+                agency: f.agency.clone(),
+                severity: f.severity.clone(),
+                fine_formatted: format!("{:.2} EUR", f.estimated_fine_eur),
+            }
+        }).collect();
+        ("EUR", ev.risk_score, ev.total_estimated_fine_eur, list)
+    };
+
+    let lang_param = q.get("lang").map(|s| s.as_str());
+    match worker_inegi_engine::engine::rules_dach::kit_dach::build_dach_kit_zip_in_memory(
+        &jur,
+        &clean_tax,
+        emp_count,
+        &osint,
+        Some(&company_info),
+        lang_param,
+        risk_score,
+        currency,
+        total_fine,
+        &pdf_findings,
+    ) {
+        Ok((zip_bytes, merkle_root, file_count)) => {
+            let log_tax: String = clean_tax.chars().filter(|c| !c.is_control()).take(48).collect();
+            let log_sid: String = verified_sid.chars().filter(|c| !c.is_control()).take(80).collect();
+            eprintln!(
+                "[DACH_KIT_DELIVERY] jur={} tax_id={} emp={} sid={} files={} merkle={}",
+                jur, log_tax, emp_count, log_sid, file_count, merkle_root
+            );
+            let safe_name: String = clean_tax
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            let disp = format!("attachment; filename=\"Compliance_Kit_360_{}_{}.zip\"", jur, safe_name);
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "application/zip".to_string()),
+                    (header::CONTENT_DISPOSITION, disp),
+                ],
+                zip_bytes,
+            )
+                .into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("DACH ZIP error: {}", e)).into_response(),
+    }
+}
+
 async fn handle_exit_intent_micro_pdf(
     State(state): State<Arc<AppState>>,
     Path(tax_id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
-    static MICRO_PDF_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let clean_tax = tax_id.trim().to_uppercase();
+    let jur = q
+        .get("jurisdiction")
+        .map(|v| v.trim().to_uppercase())
+        .unwrap_or_else(|| "MX".to_string());
+
+    if matches!(jur.as_str(), "DE" | "AT" | "CH") {
+        let emp_count: u32 = q
+            .get("emp")
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| (1..=50000).contains(&v))
+            .unwrap_or(15);
+        let domain_opt = q.get("domain").map(|v| v.trim()).filter(|v| !v.is_empty());
+        let osint = if let Some(dom) = domain_opt {
+            let http_client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(6))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
+            worker_inegi_engine::engine::osint_scanner::run_osint_scan(&http_client, Some(dom), &clean_tax).await
+        } else {
+            OsintResult::default()
+        };
+        let company_info = resolve_dach_company(&jur, &clean_tax).await;
+
+        let (currency, risk_score, total_fine, pdf_findings) = if jur == "CH" {
+            let ev = worker_inegi_engine::engine::rules_dach::ch::evaluate_switzerland(&clean_tax, &osint, emp_count);
+            let list: Vec<worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding> = ev.findings.iter().map(|f| {
+                worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding {
+                    code: f.code.clone(),
+                    title: f.title.clone(),
+                    legal_basis: f.legal_basis.clone(),
+                    agency: f.agency.clone(),
+                    severity: f.severity.clone(),
+                    fine_formatted: format!("{:.2} CHF", f.estimated_fine_chf),
+                }
+            }).collect();
+            ("CHF", ev.risk_score, ev.total_estimated_fine_chf, list)
+        } else if jur == "AT" {
+            let ev = worker_inegi_engine::engine::rules_dach::at::evaluate_austria(&clean_tax, &osint, emp_count);
+            let list: Vec<worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding> = ev.findings.iter().map(|f| {
+                worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding {
+                    code: f.code.clone(),
+                    title: f.title.clone(),
+                    legal_basis: f.legal_basis.clone(),
+                    agency: f.agency.clone(),
+                    severity: f.severity.clone(),
+                    fine_formatted: format!("{:.2} EUR", f.estimated_fine_eur),
+                }
+            }).collect();
+            ("EUR", ev.risk_score, ev.total_estimated_fine_eur, list)
+        } else {
+            let ev = worker_inegi_engine::engine::rules_dach::de::evaluate_germany(&clean_tax, &osint, emp_count);
+            let list: Vec<worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding> = ev.findings.iter().map(|f| {
+                worker_inegi_engine::engine::rules_dach::pdf_dach::DachPdfFinding {
+                    code: f.code.clone(),
+                    title: f.title.clone(),
+                    legal_basis: f.legal_basis.clone(),
+                    agency: f.agency.clone(),
+                    severity: f.severity.clone(),
+                    fine_formatted: format!("{:.2} EUR", f.estimated_fine_eur),
+                }
+            }).collect();
+            ("EUR", ev.risk_score, ev.total_estimated_fine_eur, list)
+        };
+
+        let mut hasher = sha2::Sha256::new();
+        use sha2::Digest;
+        hasher.update(format!("MALLEN_DACH_PDF_{}::{}:{}:{:.2}", jur, clean_tax, emp_count, total_fine).as_bytes());
+        let audit_hash = format!("{:x}", hasher.finalize());
+
+        return match worker_inegi_engine::engine::rules_dach::pdf_dach::generate_dach_micro_pdf(
+            &jur,
+            &clean_tax,
+            company_info.company_name.as_deref(),
+            emp_count,
+            risk_score,
+            currency,
+            total_fine,
+            &audit_hash,
+            &pdf_findings,
+        ) {
+            Ok(pdf_bytes) => {
+                let safe_name: String = clean_tax.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+                let headers = [
+                    (header::CONTENT_TYPE, "application/pdf".to_string()),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("inline; filename=\"Vorab_Gutachten_{}_{}.pdf\"", jur, safe_name),
+                    ),
+                ];
+                (headers, pdf_bytes).into_response()
+            }
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("DACH PDF error: {}", e)).into_response(),
+        };
+    }
+
     let (empresa, session_opt) = build_empresa_and_session(&state, &clean_tax).await;
     let (has_ssl_val, has_priv_val, http_st_val) = if let Some((ref m, _)) = session_opt {
         if m.web_telemetry.target_url.is_empty() {
@@ -746,18 +1303,16 @@ async fn handle_exit_intent_micro_pdf(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let seq = MICRO_PDF_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let safe_tax: String = clean_tax
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
         .collect();
     let safe_tax = if safe_tax.is_empty() { "RFC".to_string() } else { safe_tax };
     let out_path = format!(
-        "/tmp/mallen_micro_{}_{}_{}_{}.pdf",
+        "/tmp/mallen_micro_{}_{}_{}.pdf",
         safe_tax,
         std::process::id(),
-        nanos,
-        seq
+        nanos
     );
     let is_acc = session_opt
         .as_ref()
@@ -890,7 +1445,19 @@ async fn download_zip_handler(
         .unwrap_or("");
     let is_admin = constant_time_eq_token(provided_tok, &expected_admin);
     let session_check = state.db.get_audit_session(&clean_tax).await.ok().flatten();
-    let is_paid = is_admin || session_check.as_ref().map(|(_, acc)| *acc).unwrap_or(false);
+    let partner_key = headers
+        .get("x-partner-key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let partner_sig = if !partner_key.is_empty() {
+        state.db.check_agency_access(&partner_key, &clean_tax).await.ok().flatten()
+    } else {
+        None
+    };
+    let is_partner = partner_sig.is_some();
+    let is_paid = is_admin || is_partner || session_check.as_ref().map(|(_, acc)| *acc).unwrap_or(false);
     if !is_paid {
         return (
             StatusCode::SEE_OTHER,
@@ -898,7 +1465,10 @@ async fn download_zip_handler(
             "Redirigiendo a pasarela de activacion...".to_string(),
         ).into_response();
     }
-    let (empresa, session_opt) = build_empresa_and_session(&state, &clean_tax).await;
+    let (mut empresa, session_opt) = build_empresa_and_session(&state, &clean_tax).await;
+    if let Some(sig) = partner_sig {
+        empresa.accountant_signature = Some(sig);
+    }
     let osint = OsintResult {
         domain_found: empresa.sitio_web.clone(),
         has_ssl: true,
@@ -907,9 +1477,32 @@ async fn download_zip_handler(
         ..Default::default()
     };
 
-    match generate_custom_bundle_with_session(&empresa, &osint, session_opt.as_ref().map(|(m, _)| m), is_admin || session_opt.as_ref().map(|(_, a)| *a).unwrap_or(clean_tax.starts_with("MALLEN"))) {
+    let emp_zip = empresa.clone();
+    let osint_zip = osint.clone();
+    let master_zip = session_opt.as_ref().map(|(m, _)| m.clone());
+    let acc_zip = is_admin || is_partner || session_opt.as_ref().map(|(_, a)| *a).unwrap_or(clean_tax.starts_with("MALLEN"));
+    let bundle_res = tokio::task::spawn_blocking(move || {
+        generate_custom_bundle_with_session(&emp_zip, &osint_zip, master_zip.as_ref(), acc_zip)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("JoinError: {}", e)));
+
+    match bundle_res {
         Ok(zip_path) => {
             if let Ok(bytes) = fs::read(&zip_path) {
+                if is_partner {
+                    match state.db.commit_agency_credit(&partner_key, &clean_tax).await {
+                        Ok(true) => {}
+                        _ => {
+                            return (
+                                StatusCode::PAYMENT_REQUIRED,
+                                "Créditos insuficientes o cuenta de despacho inactiva",
+                            )
+                                .into_response();
+                        }
+                    }
+                }
                 let headers = [
                     (header::CONTENT_TYPE, "application/zip".to_string()),
                     (
@@ -1015,12 +1608,22 @@ async fn build_empresa_and_session(
     hasher.update(format!("MALLEN_SEAL_2026::{}", clean_tax).as_bytes());
     let audit_hash = format!("0x{}", &format!("{:x}", hasher.finalize())[..16]);
 
-    let denue = state
-        .db
-        .find_denue_by_name_or_domain(None, Some(clean_tax))
-        .await
-        .ok()
-        .flatten();
+    let is_rfc = matches!(clean_tax.chars().count(), 12 | 13)
+        && clean_tax
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == 'Ñ' || c == '&');
+    let is_domain = clean_tax.contains('.') && !clean_tax.contains(' ');
+
+    let denue = if !is_rfc && is_domain {
+        state
+            .db
+            .find_denue_by_name_or_domain(None, Some(clean_tax))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
 
     let mut emp = if is_mallen {
         EmpresaB2B {
@@ -1205,12 +1808,22 @@ async fn build_empresa_from_db_or_default(state: &AppState, clean_tax: &str) -> 
         };
     }
 
-    let denue = state
-        .db
-        .find_denue_by_name_or_domain(None, Some(clean_tax))
-        .await
-        .ok()
-        .flatten();
+    let is_rfc = matches!(clean_tax.chars().count(), 12 | 13)
+        && clean_tax
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == 'Ñ' || c == '&');
+    let is_domain = clean_tax.contains('.') && !clean_tax.contains(' ');
+
+    let denue = if !is_rfc && is_domain {
+        state
+            .db
+            .find_denue_by_name_or_domain(None, Some(clean_tax))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
 
     let mut hasher = Sha256::new();
     hasher.update(format!("MALLEN_SEAL_2026::{}", clean_tax).as_bytes());
@@ -1807,6 +2420,53 @@ async fn create_payment_session(
     }
 
     let clean_tax = payload.ref_code.trim().to_uppercase();
+    let jur = payload
+        .jurisdiction
+        .as_deref()
+        .unwrap_or("MX")
+        .trim()
+        .to_uppercase();
+    if matches!(jur.as_str(), "DE" | "AT" | "CH") {
+        let env_key = if jur == "CH" { "MALLEN_KIT_PRICE_CHF" } else { "MALLEN_KIT_PRICE_EUR" };
+        let price_units: u32 = std::env::var(env_key)
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(290);
+        let locale_str = payload.locale.as_deref().unwrap_or("de-DE");
+        let http_client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        return match worker_inegi_engine::engine::payment::create_checkout_session_dach(
+            &http_client,
+            &clean_tax,
+            &jur,
+            locale_str,
+            price_units,
+            payload.exact_employee_count,
+        )
+        .await
+        {
+            Ok(sess) => (
+                StatusCode::OK,
+                Json(json!({
+                    "checkout_url": sess.checkout_url,
+                    "session_id": sess.session_id,
+                    "jurisdiction": jur,
+                    "currency": if jur == "CH" { "CHF" } else { "EUR" },
+                    "amount": price_units
+                })),
+            )
+                .into_response(),
+            Err(e) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": e })),
+            )
+                .into_response(),
+        };
+    }
+
     if let Some(dossier) = payload.dossier {
         if let Ok(Some((mut master, is_acc))) = state.db.get_audit_session(&clean_tax).await {
             if let Some(rz) = &dossier.razon_social_oficial {
@@ -3231,6 +3891,7 @@ struct WaIncomingPayload {
     #[allow(dead_code)]
     jid: Option<String>,
     text: String,
+    own_phone: Option<String>,
 }
 
 fn is_rfc_prefix_char(c: char) -> bool {
@@ -3493,7 +4154,7 @@ fn wa_mark_optout(phone: &str, reason: &str) {
 fn wa_history_get(phone: &str) -> Vec<(String, String)> {
     let Some(conn) = wa_crm_conn() else { return Vec::new() };
     let Ok(mut stmt) = conn.prepare(
-        "SELECT role, text FROM wa_messages WHERE phone = ?1 ORDER BY id DESC LIMIT 8",
+        "SELECT role, text FROM wa_messages WHERE substr(phone, -10) = substr(?1, -10) ORDER BY id DESC LIMIT 8",
     ) else {
         return Vec::new();
     };
@@ -3529,17 +4190,76 @@ async fn call_gemini_model(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
         model, api_key
     );
-    let resp = client.post(&endpoint).json(body).send().await.ok()?;
-    if !resp.status().is_success() {
-        tracing::warn!("Gemini API ({}) HTTP {}", model, resp.status());
-        return None;
+    let mut payload = body.clone();
+    let mut retried_no_think = false;
+    let mut retries = 0u8;
+    let v: serde_json::Value = loop {
+        let resp = match client.post(&endpoint).json(&payload).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("[GEMINI_ERR] ({}) req error: {}", model, e);
+                if retries < 1 {
+                    retries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                    continue;
+                }
+                return None;
+            }
+        };
+        let status = resp.status();
+        if !status.is_success() {
+            let err_txt = resp.text().await.unwrap_or_default();
+            let code = status.as_u16();
+            if code == 400
+                && !retried_no_think
+                && payload.get("generationConfig").and_then(|g| g.get("thinkingConfig")).is_some()
+            {
+                if let Some(gc) = payload.get_mut("generationConfig").and_then(|g| g.as_object_mut()) {
+                    gc.remove("thinkingConfig");
+                }
+                retried_no_think = true;
+                continue;
+            }
+            eprintln!("[GEMINI_ERR] ({}) HTTP {}: {}", model, status, err_txt.chars().take(220).collect::<String>());
+            if (code == 429 || code == 500 || code == 503) && retries < 1 {
+                retries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                continue;
+            }
+            return None;
+        }
+        match resp.json::<serde_json::Value>().await {
+            Ok(json) => break json,
+            Err(e) => {
+                eprintln!("[GEMINI_WARN] Gemini API ({}) JSON error: {}", model, e);
+                return None;
+            }
+        }
+    };
+
+    let cand = &v["candidates"][0];
+    if let Some(fr) = cand["finishReason"].as_str() {
+        if fr != "STOP" {
+            eprintln!("[GEMINI_WARN] Gemini API ({}) finishReason={}", model, fr);
+        }
     }
-    let v: serde_json::Value = resp.json().await.ok()?;
-    let text = v["candidates"][0]["content"]["parts"][0]["text"]
-        .as_str()?
-        .trim()
-        .to_string();
-    if text.is_empty() { None } else { Some(text) }
+    let parts = cand["content"]["parts"].as_array()?;
+    let mut out = String::new();
+    for part in parts {
+        if part.get("thought").and_then(|b| b.as_bool()) == Some(true) {
+            continue;
+        }
+        if let Some(t) = part.get("text").and_then(|x| x.as_str()) {
+            out.push_str(t);
+        }
+    }
+    let text = out.trim().to_string();
+    if text.is_empty() {
+        eprintln!("[GEMINI_WARN] Gemini API ({}) respuesta vacía tras filtrar parts", model);
+        None
+    } else {
+        Some(text)
+    }
 }
 
 async fn try_gemini_wa_reply(
@@ -3547,7 +4267,14 @@ async fn try_gemini_wa_reply(
     user_msg: &str,
     lead: Option<&WaLeadCtx>,
     checkout_url: &str,
+    own_phone: Option<&str>,
 ) -> Option<String> {
+    let own_line = match own_phone.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => format!("\n[CONTEXTO INTERNO: Tu número oficial de WhatsApp en esta línea es +{}. NO menciones ningún correo electrónico; atiende todo por este WhatsApp. Si te piden teléfono, da SIEMPRE +{}; jamás inventes números.]", p, p),
+        None => "\n[CONTEXTO INTERNO: NO menciones ningún correo electrónico; atiende todo por este WhatsApp. Si te piden teléfono, responde 'este mismo número de WhatsApp'; jamás inventes números.]".to_string(),
+    };
+    let user_msg_owned = format!("{}{}", user_msg, own_line);
+    let user_msg = user_msg_owned.as_str();
     let api_key = std::env::var("GEMINI_API_KEY").ok()?;
     let api_key = api_key.trim();
     if api_key.is_empty() {
@@ -3577,7 +4304,7 @@ async fn try_gemini_wa_reply(
         ESTILO Y CONVERSIÓN:\n\
         1. Habla como un profesional mexicano cercano y directo (tú/usted según cómo te hable el cliente). Sin saludos robóticos, sin repetir 'Hola' si ya vienen platicando, sin exagerar emojis.\n\
         2. Respuestas cortas y escaneables: máximo 3 a 4 líneas por mensaje.\n\
-        3. Responde exactamente lo que preguntó usando la Base de Conocimiento oficial y cierra con UNA sola pregunta fácil de responder (micro-compromiso).\n\
+        3. Responde exactamente lo que preguntó usando la Base de Conocimiento oficial. Solo cierra con una pregunta breve si aporta valor real; NO hagas preguntas cuando el cliente se despida, confirme ('ok', 'gracias') o pida tiempo. Nunca uses Markdown (**negrita** ni [texto](url)) y espeja estrictamente tú/usted.\n\
         4. No repitas el enlace en cada mensaje si ya se compartió recientemente en el historial, a menos que el cliente lo pida o esté listo para pagar.\n\
         5. Si el cliente pregunta de dónde salió su número, explica con transparencia que proviene de directorios públicos (DENUE/INEGI) y comparte el enlace oficial del DENUE si ayuda a darle tranquilidad.\n\
         6. NUNCA inventes precios, descuentos ni plazos fuera de la Base de Conocimiento.\n\n\
@@ -3602,14 +4329,14 @@ async fn try_gemini_wa_reply(
     }));
 
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(7))
+        .timeout(std::time::Duration::from_secs(18))
         .build()
         .ok()?;
 
     let body = serde_json::json!({
         "system_instruction": { "parts": [{ "text": system_prompt }] },
         "contents": contents,
-        "generationConfig": { "temperature": 0.4, "maxOutputTokens": 280 }
+        "generationConfig": { "temperature": 0.35, "maxOutputTokens": 1536, "thinkingConfig": { "thinkingBudget": 192 } }
     });
 
     if let Some(reply) = call_gemini_model(&client, &primary_model, api_key, &body).await {
@@ -3665,10 +4392,87 @@ async fn handle_wa_incoming(
         "https://mallen.lat/checkout".to_string()
     };
 
+    let is_ivr_bot = lower.contains("seleccione una opcion")
+        || lower.contains("seleccione una opción")
+        || lower.contains("elige una opcion")
+        || lower.contains("elige una opción")
+        || lower.contains("gracias por comunicarte con")
+        || lower.contains("gracias por escribir a")
+        || lower.contains("menú principal")
+        || lower.contains("menu principal")
+        || lower.contains("asistente de ")
+        || lower.contains("asistente virtual")
+        || lower.contains("no podemos responderte")
+        || lower.contains("escribe *cancelar*")
+        || lower.contains("no podemos recibir documentos")
+        || msg.contains("🤖")
+        || (lower.contains("1-") && lower.contains("2-"));
+
+    let is_internal_report = msg.starts_with("📊 Corte")
+        || (lower.contains("enviados:") && lower.contains("pendientes:") && lower.contains("sin wa:"));
+    if is_internal_report {
+        eprintln!("[WA_GUARD] Reporte interno de corte ignorado en {}.", phone);
+        return (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "ok": true, "source": "internal_corte_silent", "reply": "" })),
+        );
+    }
+
+    if is_ivr_bot {
+        eprintln!("[WA_GUARD] IVR/Bot detectado en {}, silenciando turno.", phone);
+        return (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "ok": true, "source": "rule_ivr_silent", "reply": "" })),
+        );
+    }
+
+    let hist_now = wa_history_get(phone);
+    let last_model_was_bye = hist_now
+        .iter()
+        .rev()
+        .find(|(r, _)| r == "model")
+        .map(|(_, t)| {
+            let lt = t.to_lowercase();
+            lt.contains("excelente tarde")
+                || lt.contains("excelente día")
+                || lt.contains("hasta luego")
+                || lt.contains("quedo a tus órdenes")
+                || lt.contains("quedo a sus órdenes")
+        })
+        .unwrap_or(false);
+    let user_is_just_bye = !lower.contains('?')
+        && !lower.contains("sí")
+        && !lower.contains("si ")
+        && lower.len() < 110
+        && (lower.contains("hasta luego")
+            || lower.contains("excelente tarde")
+            || lower.contains("excelente día")
+            || lower.contains("gran día")
+            || lower.contains("de nada")
+            || lower.contains("fue un placer")
+            || lower.contains("gracias por su preferencia")
+            || lower.contains("igualmente"));
+
+    if last_model_was_bye && user_is_just_bye {
+        eprintln!("[WA_GUARD] Bucle de despedida evitado en {}.", phone);
+        return (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "ok": true, "source": "rule_farewell_silent", "reply": "" })),
+        );
+    }
+
     let (source, reply) = if lower.contains("no me interesa")
         || lower.contains("no gracias")
-        || matches!(lower.as_str(), "baja" | "stop")
+        || matches!(lower.as_str(), "baja" | "stop" | "cancelar")
         || lower.contains("dejen de")
+        || lower.contains("deja de escribir")
+        || lower.contains("deja de mandar")
+        || lower.contains("no me escriba")
+        || lower.contains("dame de baja")
+        || lower.contains("denme de baja")
+        || lower.contains("dar de baja")
+        || lower.contains("quítame")
+        || lower.contains("quitame")
         || lower.contains("no molesten")
     {
         wa_mark_optout(phone, msg);
@@ -3676,7 +4480,7 @@ async fn handle_wa_incoming(
             "rule_optout",
             "Enterado, damos de baja tu número para no volver a escribirte. ¡Excelente día!".to_string(),
         )
-    } else if let Some(rfc) = rfc_opt {
+    } else if let Some(ref rfc) = rfc_opt {
         (
             "rule_rfc",
             format!(
@@ -3684,30 +4488,358 @@ async fn handle_wa_incoming(
                 rfc, WA_BASE_PRICE_MXN, checkout_url
             ),
         )
-    } else if let Some(ai_reply) = try_gemini_wa_reply(phone, msg, lead.as_ref(), &checkout_url).await {
+    } else if let Some(ai_reply) = try_gemini_wa_reply(phone, msg, lead.as_ref(), &checkout_url, payload.own_phone.as_deref()).await {
         ("gemini", ai_reply)
     } else {
-        (
-            "rule_fallback",
-            format!(
-                "El Kit de Blindaje Integral tiene un pago único de {} IVA incluido (tarjeta, MSI u OXXO vía Stripe) e incluye factura CFDI 4.0 en 24 a 48 h hábiles.\n\nPuedes revisar tu expediente aquí:\n{}",
-                WA_BASE_PRICE_MXN, checkout_url
-            ),
-        )
+        ("rule_fallback_silent", String::new())
     };
 
     wa_history_push(phone, "user", msg);
-    wa_history_push(phone, "model", &reply);
+    if !reply.is_empty() {
+        wa_history_push(phone, "model", &reply);
+    }
+
+    // Filtro anti-fuga de razonamiento interno
+    let reply_lower = reply.to_lowercase();
+    if reply_lower.contains("silencio operativo")
+        || reply_lower.contains("burbujas separadas por")
+        || reply_lower.contains("el usuario ha enviado un corte")
+    {
+        eprintln!("[WA_GUARD] Fuga de prompt bloqueada en {}.", phone);
+        return (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "ok": true, "source": "prompt_leak_blocked", "reply": "" })),
+        );
+    }
+
+    // Detección contextual de solicitud de predictamen
+    let explicit_wants_pdf = lower.contains("predictamen")
+        || lower.contains("dictamen")
+        || lower.contains("diagnóstico")
+        || lower.contains("diagnostico")
+        || lower.contains("radiografía")
+        || lower.contains("radiografia")
+        || lower.contains("compárteme")
+        || lower.contains("comparteme")
+        || lower.contains("mándamelo")
+        || lower.contains("mandamelo")
+        || lower.contains("pásamelo")
+        || lower.contains("pasamelo")
+        || lower.contains("envíamelo")
+        || lower.contains("enviamelo");
+
+    let short_affirmative = matches!(
+        lower.as_str(),
+        "si" | "sí" | "si por favor" | "sí por favor" | "claro" | "adelante" | "por favor" | "ok" | "dale"
+    );
+
+    let last_model_offered_pdf = hist_now
+        .iter()
+        .rev()
+        .find(|(r, _)| r == "model")
+        .map(|(_, t)| {
+            let lt = t.to_lowercase();
+            lt.contains("radiografía")
+                || lt.contains("resumen preventivo")
+                || lt.contains("predictamen")
+                || lt.contains("diagnóstico")
+                || lt.contains("compartir por aquí")
+                || lt.contains("te lo comparta")
+        })
+        .unwrap_or(false);
+
+    let wants_pdf = explicit_wants_pdf || (short_affirmative && last_model_offered_pdf);
+
+    // Control determinista en SQLite (máx 1 PDF por número)
+    let phone_norm: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let (pdf_url, pdf_filename) = if wants_pdf && (lead.is_some() || rfc_opt.is_some()) {
+        let already_sent = rusqlite::Connection::open("data/wa_crm.sqlite")
+            .ok()
+            .and_then(|conn| {
+                let _ = conn.execute(
+                    "CREATE TABLE IF NOT EXISTS wa_pdf_sent (phone TEXT PRIMARY KEY, filename TEXT NOT NULL, sent_at INTEGER NOT NULL DEFAULT (strftime('%s','now')))",
+                    [],
+                );
+                let exists: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM wa_pdf_sent WHERE phone = ?1", [&phone_norm], |r| r.get(0))
+                    .unwrap_or(0);
+                Some(exists > 0)
+            })
+            .unwrap_or(false);
+
+        if !already_sent {
+            let tax_key = rfc_opt
+                .clone()
+                .unwrap_or_else(|| format!("WA{}", phone_norm));
+            let emp_name = lead
+                .as_ref()
+                .map(|l| l.empresa.clone())
+                .unwrap_or_else(|| tax_key.clone());
+            let safe_fname: String = emp_name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .take(40)
+                .collect();
+            let fname = format!("Pre_Dictamen_{}.pdf", safe_fname.trim_matches('_'));
+            let url = format!(
+                "http://127.0.0.1:8080/api/micro_scan/{}?empresa={}",
+                wa_url_encode(&tax_key),
+                wa_url_encode(&emp_name),
+            );
+            if let Ok(conn) = rusqlite::Connection::open("data/wa_crm.sqlite") {
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO wa_pdf_sent (phone, filename) VALUES (?1, ?2)",
+                    [&phone_norm, &fname],
+                );
+            }
+            (Some(url), Some(fname))
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
 
     tracing::info!(
-        "WA incoming from {} [{}] (lead={}): replied ({} chars)",
+        "WA incoming from {} [{}] (lead={}, pdf={}): replied ({} chars)",
         phone,
         source,
         lead.as_ref().map(|l| l.empresa.as_str()).unwrap_or("none"),
+        pdf_filename.as_deref().unwrap_or("none"),
         reply.len()
     );
     (
         axum::http::StatusCode::OK,
-        axum::Json(serde_json::json!({ "ok": true, "source": source, "reply": reply })),
+        axum::Json(serde_json::json!({
+            "ok": true,
+            "source": source,
+            "reply": reply,
+            "pdf_url": pdf_url,
+            "pdf_filename": pdf_filename,
+        })),
     )
+}
+
+
+async fn handle_agency_me(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    let key = headers
+        .get("x-partner-key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim();
+    match state.db.get_agency_account(key).await {
+        Ok(Some(acc)) => {
+            let jobs = state.db.list_agency_jobs(key).await.unwrap_or_default();
+            let jobs_json: Vec<_> = jobs
+                .into_iter()
+                .map(|(tax_id, created_at)| json!({ "tax_id": tax_id, "created_at": created_at }))
+                .collect();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "partner_name": acc.partner_name,
+                    "plan": acc.plan,
+                    "credits_remaining": acc.credits_remaining,
+                    "trial_expires_at": acc.trial_expires_at,
+                    "active": acc.active,
+                    "jobs": jobs_json
+                })),
+            )
+                .into_response()
+        }
+        _ => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "error": "Llave de despacho inválida o inactiva" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_despacho_portal() -> impl IntoResponse {
+    let html = r#"<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Firma Mallen — Modo Despacho / Contador</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;background:#0b1120;color:#e2e8f0;margin:0;padding:24px}
+  .wrap{max-width:780px;margin:0 auto}
+  .card{background:#111827;border:1px solid #1e293b;border-radius:12px;padding:20px;margin-bottom:18px}
+  h1{margin:0 0 6px;font-size:22px;color:#38bdf8}
+  p.sub{margin:0 0 16px;color:#94a3b8;font-size:14px}
+  label{display:block;font-size:12px;color:#94a3b8;margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em}
+  input{width:100%;box-sizing:border-box;padding:11px 12px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font-size:14px;margin-bottom:12px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  button{cursor:pointer;border:0;border-radius:8px;padding:11px 16px;font-weight:600;font-size:14px}
+  .btn-primary{background:#0284c7;color:#fff}
+  .btn-sec{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
+  .btn-green{background:#059669;color:#fff}
+  .btn-link{background:none;color:#38bdf8;padding:0;font-weight:500;font-size:13px;margin-right:12px}
+  .badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;background:#0f172a;border:1px solid #334155;margin-right:8px;margin-bottom:6px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+  th,td{text-align:left;padding:8px;border-bottom:1px solid #1e293b}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Modo Despacho / Contador — Firma Mallen</h1>
+    <p class="sub">Genera Pre-Dictámenes preventivos en PDF (sin costo) y Expedientes ZIP 360° con co-branding de tu despacho.</p>
+    <label>Llave de Acceso del Despacho</label>
+    <div class="row">
+      <input id="key" type="password" placeholder="Ej. MALLEN-DEMO-DESPACHO-01" style="flex:1;margin-bottom:0"/>
+      <button class="btn-primary" onclick="loadAgency()">Conectar</button>
+    </div>
+    <div id="status" style="margin-top:14px;font-size:13px;color:#94a3b8"></div>
+  </div>
+
+  <div class="card" id="panel" style="display:none">
+    <div id="meta" style="margin-bottom:14px"></div>
+    <label>RFC del Cliente (12 o 13 caracteres)</label>
+    <input id="rfc" placeholder="Ej. ABC123456789" maxlength="13" style="text-transform:uppercase"/>
+    <div class="row">
+      <button class="btn-sec" onclick="openPdf()">1. Pre-Dictamen PDF (Gratis)</button>
+      <button class="btn-green" onclick="downloadZip()">2. Expediente ZIP 360° (1 Crédito)</button>
+    </div>
+  </div>
+
+  <div class="card" id="historyCard" style="display:none">
+    <label>Expedientes Generados (Re-descarga sin costo adicional)</label>
+    <table><thead><tr><th>RFC</th><th>Fecha</th><th>Acciones</th></tr></thead><tbody id="jobs"></tbody></table>
+  </div>
+</div>
+<script>
+const RFC_RE = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/;
+let currentKey = sessionStorage.getItem('mallen_partner_key') || '';
+if (currentKey) { document.getElementById('key').value = currentKey; loadAgency(); }
+
+function setStatus(msg, color) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.style.color = color || '#94a3b8';
+}
+
+function makeBadge(label, value) {
+  const span = document.createElement('span');
+  span.className = 'badge';
+  span.appendChild(document.createTextNode(label + ': '));
+  const b = document.createElement('b');
+  b.textContent = value;
+  span.appendChild(b);
+  return span;
+}
+
+async function loadAgency() {
+  const k = document.getElementById('key').value.trim();
+  if (!k) return;
+  const r = await fetch('/api/agency/me', { headers: { 'x-partner-key': k } });
+  const d = await r.json();
+  if (!d.ok) {
+    setStatus(d.error || 'Llave inválida', '#f87171');
+    document.getElementById('panel').style.display = 'none';
+    document.getElementById('historyCard').style.display = 'none';
+    return;
+  }
+  currentKey = k;
+  sessionStorage.setItem('mallen_partner_key', k);
+  const exp = new Date(d.trial_expires_at * 1000).toLocaleDateString('es-MX');
+  setStatus('✓ Sesión activa', '#34d399');
+
+  const meta = document.getElementById('meta');
+  meta.replaceChildren(
+    makeBadge('Despacho', d.partner_name),
+    makeBadge('Plan', d.plan),
+    makeBadge('Créditos', String(d.credits_remaining)),
+    makeBadge('Vigencia', exp)
+  );
+  document.getElementById('panel').style.display = 'block';
+
+  const tb = document.getElementById('jobs');
+  tb.replaceChildren();
+  (d.jobs || []).forEach(j => {
+    const tr = document.createElement('tr');
+    const tdRfc = document.createElement('td');
+    tdRfc.textContent = j.tax_id;
+    const tdDate = document.createElement('td');
+    tdDate.textContent = j.created_at ? new Date(j.created_at * 1000).toLocaleString('es-MX') : '-';
+    const tdAct = document.createElement('td');
+
+    const bZip = document.createElement('button');
+    bZip.className = 'btn-link';
+    bZip.textContent = 'Descargar ZIP';
+    bZip.onclick = () => downloadZipFor(j.tax_id);
+
+    const bPdf = document.createElement('button');
+    bPdf.className = 'btn-link';
+    bPdf.textContent = 'Ver PDF';
+    bPdf.onclick = () => openPdfFor(j.tax_id);
+
+    tdAct.append(bZip, bPdf);
+    tr.append(tdRfc, tdDate, tdAct);
+    tb.appendChild(tr);
+  });
+  document.getElementById('historyCard').style.display = (d.jobs && d.jobs.length) ? 'block' : 'none';
+}
+
+function getValidatedRfc() {
+  const rfc = document.getElementById('rfc').value.trim().toUpperCase();
+  if (!RFC_RE.test(rfc)) {
+    alert('Ingresa un RFC válido de 12 (persona moral) o 13 (persona física) caracteres.');
+    return null;
+  }
+  return rfc;
+}
+
+async function openPdfFor(rfc) {
+  setStatus('Generando Pre-Dictamen PDF...', '#38bdf8');
+  const r = await fetch('/api/micro_scan/' + encodeURIComponent(rfc), {
+    headers: { 'x-partner-key': currentKey }
+  });
+  if (!r.ok) return setStatus('Error al generar Pre-Dictamen PDF', '#f87171');
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank');
+  setStatus('✓ Pre-Dictamen PDF listo', '#34d399');
+}
+
+function openPdf() {
+  const rfc = getValidatedRfc();
+  if (rfc) openPdfFor(rfc);
+}
+
+async function downloadZipFor(rfc) {
+  setStatus('Compilando Expediente ZIP 360° para ' + rfc + '...', '#38bdf8');
+  const r = await fetch('/download/zip/' + encodeURIComponent(rfc), {
+    headers: { 'x-partner-key': currentKey }
+  });
+  if (!r.ok) {
+    const txt = await r.text();
+    return setStatus('No se pudo generar el ZIP: ' + txt, '#f87171');
+  }
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'Paquete_Blindaje_Integral_' + rfc + '.zip';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  setStatus('✓ Expediente ZIP descargado', '#34d399');
+  loadAgency();
+}
+
+function downloadZip() {
+  const rfc = getValidatedRfc();
+  if (rfc) downloadZipFor(rfc);
+}
+</script>
+</body>
+</html>"#;
+    axum::response::Html(html)
 }

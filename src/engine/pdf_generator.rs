@@ -1115,12 +1115,12 @@ pub fn extract_deep_denue_360_intelligence(query_rfc_or_name: &str) -> Corporate
         // 2. Si el usuario ingresó un RFC y no tenía snapshot calibrado, resolver dinámicamente su Razón Social
         if looks_like_rfc && resolved_company_name.is_empty() {
             for rfc_sql in [
-                "SELECT razon_social FROM stps_repse WHERE UPPER(rfc) = ?1 LIMIT 1",
-                "SELECT razon_social FROM sat_69b_efos WHERE UPPER(rfc) = ?1 LIMIT 1",
-                "SELECT razon_social FROM sat_69_incumplidos WHERE UPPER(rfc) = ?1 LIMIT 1",
-                "SELECT razon_social FROM sfp_sancionados WHERE UPPER(rfc) = ?1 LIMIT 1",
-                "SELECT razon_social FROM audit_sessions WHERE UPPER(tax_id) = ?1 AND razon_social NOT LIKE 'REGISTRO NO INDEXADO%' AND razon_social NOT LIKE 'RFC %' ORDER BY rowid DESC LIMIT 1",
-                "SELECT nombre FROM prospects WHERE UPPER(tax_id) = ?1 AND nombre NOT LIKE 'REGISTRO NO INDEXADO%' AND nombre NOT LIKE 'RFC %' ORDER BY created_at DESC LIMIT 1",
+                "SELECT razon_social FROM stps_repse WHERE rfc = ?1 LIMIT 1",
+                "SELECT razon_social FROM sat_69b_efos WHERE rfc = ?1 LIMIT 1",
+                "SELECT razon_social FROM sat_69_incumplidos WHERE rfc = ?1 LIMIT 1",
+                "SELECT razon_social FROM sfp_sancionados WHERE rfc = ?1 LIMIT 1",
+                "SELECT razon_social FROM audit_sessions WHERE tax_id = ?1 AND razon_social NOT LIKE 'REGISTRO NO INDEXADO%' AND razon_social NOT LIKE 'RFC %' ORDER BY rowid DESC LIMIT 1",
+                "SELECT nombre FROM prospects WHERE tax_id = ?1 AND nombre NOT LIKE 'REGISTRO NO INDEXADO%' AND nombre NOT LIKE 'RFC %' ORDER BY created_at DESC LIMIT 1",
             ] {
                 if let Ok(found_name) = conn.query_row(rfc_sql, rusqlite::params![q_up], |r| r.get::<_, String>(0)) {
                     let clean_found = found_name.trim().to_uppercase();
@@ -1164,9 +1164,10 @@ pub fn extract_deep_denue_360_intelligence(query_rfc_or_name: &str) -> Corporate
                            COALESCE(NULLIF(TRIM(u.entidad), ''), 'MÉXICO'),
                            COALESCE(NULLIF(TRIM(u.direccion), ''), ''),
                            COALESCE(TRIM(u.id_denue), '')
-                    FROM denue_fts f
+                    FROM (
+                        SELECT id_denue FROM denue_fts WHERE denue_fts MATCH ?1 LIMIT 200
+                    ) f
                     JOIN denue_units u ON u.id_denue = f.id_denue
-                    WHERE denue_fts MATCH ?1
                     ORDER BY CASE
                         WHEN UPPER(TRIM(u.raz_social)) = UPPER(?2) OR UPPER(TRIM(u.nom_estab)) = UPPER(?2) THEN 0
                         WHEN UPPER(TRIM(u.raz_social)) = UPPER(?3) OR UPPER(TRIM(u.nom_estab)) = UPPER(?3) THEN 1
@@ -1720,18 +1721,32 @@ pub fn lookup_formbot_and_denue_context(empresa_nombre: &str, tax_id: &str) -> (
             }
         }
 
-        if let Ok((scian_d, estrato_d)) = conn.query_row(
-            "SELECT COALESCE(codigo_scian, '541110'), COALESCE(per_ocu, '11 a 30 personas')
-             FROM denue_units
-             WHERE UPPER(raz_social) LIKE '%' || UPPER(?1) || '%'
-                OR UPPER(nom_estab) LIKE '%' || UPPER(?1) || '%'
-             LIMIT 1",
-            rusqlite::params![empresa_nombre.trim()],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        ) {
-            let (_, emp_calc, _, _) =
-                crate::engine::http_form_bot::HttpFormBot::classify_denue_capacity_and_scian_risk(&estrato_d, &scian_d);
-            return (Some(scian_d), Some(emp_calc), false);
+        let fts_tokens: String = empresa_nombre
+            .trim()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 3)
+            .take(3)
+            .map(|w| format!("\"{}\"", w.to_uppercase()))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let fts_q = if fts_tokens.is_empty() {
+            String::new()
+        } else {
+            format!("nombre_norm : ({})", fts_tokens)
+        };
+        if !fts_q.is_empty() {
+            if let Ok((scian_d, estrato_d)) = conn.query_row(
+                "SELECT COALESCE(u.codigo_scian, '541110'), COALESCE(u.per_ocu, '11 a 30 personas')
+                 FROM (SELECT id_denue FROM denue_fts WHERE denue_fts MATCH ?1 LIMIT 20) f
+                 JOIN denue_units u ON u.id_denue = f.id_denue
+                 LIMIT 1",
+                rusqlite::params![fts_q],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            ) {
+                let (_, emp_calc, _, _) =
+                    crate::engine::http_form_bot::HttpFormBot::classify_denue_capacity_and_scian_risk(&estrato_d, &scian_d);
+                return (Some(scian_d), Some(emp_calc), false);
+            }
         }
     }
     (None, None, true)
