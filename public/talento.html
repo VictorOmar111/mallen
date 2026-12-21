@@ -405,7 +405,7 @@
           resumen: (fd.get('resumen') || '').toString().trim(),
           fecha_cita: (fd.get('fecha_cita') || '').toString().trim(),
           hora_cita: (fd.get('hora_cita') || '').toString().trim(),
-          acepta_modelo: fd.get('acepta_modelo') === 'true',
+          acepta_modelo: Boolean(document.getElementById('acepta-modelo')?.checked),
           website: (fd.get('website') || '').toString().trim()
         };
 

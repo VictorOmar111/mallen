@@ -218,6 +218,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .layer(axum::extract::DefaultBodyLimit::max(512 * 1024)),
         )
         .route("/api/rag/ask", post(handle_rag_query))
+        .route("/talento", get(handle_talento_page_route))
+        .route("/api/talento/horarios", get(handle_talento_horarios_route))
+        .route("/api/talento/agendar", post(handle_talento_agendar_route))
         .route("/health", get(|| async { "OK" }))
         .route("/checkout", get(handle_checkout))
         .route("/api/wa/incoming", axum::routing::post(handle_wa_incoming))
@@ -5802,4 +5805,24 @@ async function saveBranding() {
 </body>
 </html>"##;
     axum::response::Html(html)
+}
+
+
+async fn handle_talento_page_route() -> impl IntoResponse {
+    worker_inegi_engine::modules::talento::render_talento_page().await
+}
+
+async fn handle_talento_horarios_route(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<worker_inegi_engine::modules::talento::HorariosQuery>,
+) -> impl IntoResponse {
+    worker_inegi_engine::modules::talento::get_occupied_slots(&state.db.pool, &q.fecha).await
+}
+
+async fn handle_talento_agendar_route(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Json(payload): Json<worker_inegi_engine::modules::talento::TalentoPayload>,
+) -> impl IntoResponse {
+    worker_inegi_engine::modules::talento::create_talento_booking(&state.db.pool, &headers, payload).await
 }
