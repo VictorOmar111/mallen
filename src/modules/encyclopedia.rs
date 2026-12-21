@@ -788,7 +788,7 @@ pub fn render_norma_category(category: &str) -> Html<String> {
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{titulo} — Cobertura Normativa | FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <style>body {{ font-family: 'Inter', sans-serif; }} .font-mono-code {{ font-family: 'JetBrains Mono', monospace; }}</style>
     <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.103">
@@ -897,7 +897,7 @@ pub fn render_subnorma_detail(category: &str, code_idx: &str) -> Html<String> {
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{titulo_norma} — Expediente Técnico | FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <style>body {{ font-family: 'Inter', sans-serif; }} .font-mono-code {{ font-family: 'JetBrains Mono', monospace; }}</style>
     <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.103">

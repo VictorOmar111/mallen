@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FIRMA MALLEN® — Mallen Core | Planes y Simulador ROI</title>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="/js/theme-init.js?v=2026.120"></script>
+  <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.120">
+  <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.120">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #020617; }
+    .font-mono-code { font-family: 'JetBrains Mono', monospace; }
+    input[type=range] { accent-color: #10b981; cursor: pointer; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen selection:bg-blue-600 selection:text-white">
+
+  <header class="sticky top-0 z-40 border-b border-slate-800/60 bg-slate-950/95 backdrop-blur">
+    <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
+      <a href="/" class="group flex items-center gap-3.5">
+        <div>
+          <span class="block text-base font-extrabold tracking-tight text-white sm:text-lg">FIRMA MALLEN®</span>
+          <span class="block text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-400">MALLEN CORE · INFRAESTRUCTURA B2B</span>
+        </div>
+      </a>
+      <nav class="flex items-center gap-4 text-xs font-semibold text-slate-300">
+        <a href="/" class="hover:text-white transition">Inicio</a>
+        <a href="/despacho" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200 hover:border-emerald-400 hover:text-white transition">Consola Core</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+    <div class="mb-8">
+      <span class="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+        Mallen Core · Marca Blanca &amp; Sello SHA-256
+      </span>
+      <h1 class="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+        Simulador de ROI y Licenciamiento Técnico
+      </h1>
+      <p class="mt-2 max-w-2xl text-sm text-slate-400">
+        Automatiza diagnósticos preventivos (STPS, SAT, IMSS, LFPDPPP) en 3 segundos con el nombre de tu firma y compara el ahorro frente a tu operación manual.
+      </p>
+    </div>
+
+    <!-- Simulador ROI -->
+    <div class="grid gap-6 md:grid-cols-2">
+      <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-5">
+        <div>
+          <div class="flex justify-between text-sm mb-2">
+            <span class="text-slate-300">Costo por hora del personal (con cargas)</span>
+            <strong id="vSalario" class="font-mono-code text-emerald-400">$150 MXN/h</strong>
+          </div>
+          <input id="salario" type="range" min="80" max="400" step="10" value="150" class="w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-sm mb-2">
+            <span class="text-slate-300">Horas por diagnóstico completo</span>
+            <strong id="vHoras" class="font-mono-code text-emerald-400">6 hrs</strong>
+          </div>
+          <input id="horas" type="range" min="2" max="12" step="0.5" value="6" class="w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-sm mb-2">
+            <span class="text-slate-300">Clientes activos en cartera</span>
+            <strong id="vClientes" class="font-mono-code text-emerald-400">40 clientes</strong>
+          </div>
+          <input id="clientes" type="range" min="10" max="150" step="5" value="40" class="w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-sm mb-2">
+            <span class="text-slate-300">Precio de reventa del blindaje</span>
+            <strong id="vReventa" class="font-mono-code text-emerald-400">$10,000 MXN</strong>
+          </div>
+          <input id="reventa" type="range" min="3000" max="25000" step="1000" value="10000" class="w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-sm mb-2">
+            <span class="text-slate-300">Tasa de conversión estimada</span>
+            <strong id="vConv" class="font-mono-code text-emerald-400">20%</strong>
+          </div>
+          <input id="conv" type="range" min="5" max="50" step="5" value="20" class="w-full" />
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 flex flex-col justify-between">
+        <div class="grid grid-cols-2 gap-3">
+          <div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
+            <span class="block text-xs text-slate-400">Horas perdidas al año</span>
+            <b id="kHoras" class="mt-1 block text-xl font-bold text-amber-400">240 hrs</b>
+          </div>
+          <div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
+            <span class="block text-xs text-slate-400">Nómina quemada / año</span>
+            <b id="kNomina" class="mt-1 block text-xl font-bold text-amber-400">$36,000</b>
+          </div>
+          <div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
+            <span class="block text-xs text-slate-400">Ahorro neto anual</span>
+            <b id="kAhorro" class="mt-1 block text-xl font-bold text-emerald-400">+$26,000</b>
+          </div>
+          <div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
+            <span class="block text-xs text-slate-400">Punto de equilibrio</span>
+            <b id="kBreak" class="mt-1 block text-xl font-bold text-white">12 dictámenes</b>
+          </div>
+        </div>
+
+        <div class="mt-6 space-y-3">
+          <div>
+            <div class="flex justify-between text-xs text-slate-300 mb-1">
+              <span>Operación manual anual</span>
+              <span id="bManualTxt" class="font-mono-code">$36,000 MXN</span>
+            </div>
+            <div class="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div id="bManual" class="h-full rounded-full bg-amber-400 transition-all" style="width:100%"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs text-slate-300 mb-1">
+              <span>Licencia Anual Mallen Core</span>
+              <span class="font-mono-code text-emerald-400">$10,000 MXN</span>
+            </div>
+            <div class="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div id="bMallen" class="h-full rounded-full bg-emerald-400 transition-all" style="width:28%"></div>
+            </div>
+          </div>
+          <p class="pt-2 text-xs text-slate-300">
+            Ingreso nuevo estimado (<span id="vConvTxt">20%</span> de tu cartera contratando regularización): <strong id="kIngreso" class="text-emerald-400 font-mono-code">$80,000 MXN/año</strong>
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Planes -->
+    <div class="mt-12">
+      <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 mb-6">
+        <div>
+          <h2 class="text-2xl font-extrabold text-white">Planes Mallen Core</h2>
+          <p class="text-xs text-slate-400 mt-1">Pago seguro con Stripe (tarjeta o MSI). Precios en MXN.</p>
+        </div>
+        <p id="checkoutMsg" class="text-xs text-amber-400 hidden"></p>
+      </div>
+
+      <label class="mb-5 flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3.5 text-xs text-slate-300 cursor-pointer">
+        <input id="chkDisclaimer" type="checkbox" class="mt-0.5 h-4 w-4 accent-emerald-500 cursor-pointer" />
+        <span>Acepto que los reportes de <strong>FIRMA MALLEN®</strong> son diagnósticos preventivos orientativos (vigencia UMA 2026) y autorizo el cargo único/suscripción correspondiente al plan seleccionado.</span>
+      </label>
+
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <!-- Individual -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 flex flex-col justify-between">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Pago por uso</span>
+            <h3 class="mt-1 text-lg font-bold text-white">Crédito Individual</h3>
+            <div class="mt-3 font-mono-code text-3xl font-extrabold text-white">$300 <span class="text-xs font-normal text-slate-400">MXN</span></div>
+            <ul class="mt-4 space-y-2 text-xs text-slate-300">
+              <li>• 1 Expediente ZIP 360°</li>
+              <li>• Pre-Dictámenes PDF ilimitados</li>
+              <li>• Sello SHA-256 + UMA 2026</li>
+            </ul>
+          </div>
+          <button onclick="activarPlan('CREDITO_INDIVIDUAL', this)" class="mt-6 w-full rounded-xl border border-slate-700 bg-slate-800/80 py-2.5 text-sm font-semibold text-white hover:border-emerald-400 transition cursor-pointer">
+            Comprar 1 Crédito
+          </button>
+        </div>
+
+        <!-- Mensual -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 flex flex-col justify-between">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Flexible</span>
+            <h3 class="mt-1 text-lg font-bold text-white">Plan Mensual</h3>
+            <div class="mt-3 font-mono-code text-3xl font-extrabold text-white">$1,290 <span class="text-xs font-normal text-slate-400">/ mes</span></div>
+            <ul class="mt-4 space-y-2 text-xs text-slate-300">
+              <li>• 10 créditos ($129 c/u)</li>
+              <li>• Consola Mallen Core</li>
+              <li>• Re-descargas sin costo</li>
+            </ul>
+          </div>
+          <button onclick="activarPlan('PLAN_MENSUAL', this)" class="mt-6 w-full rounded-xl border border-slate-700 bg-slate-800/80 py-2.5 text-sm font-semibold text-white hover:border-emerald-400 transition cursor-pointer">
+            Activar Mensual
+          </button>
+        </div>
+
+        <!-- Trimestral -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 flex flex-col justify-between">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-blue-400">Ahorro 27%</span>
+            <h3 class="mt-1 text-lg font-bold text-white">Plan Trimestral</h3>
+            <div class="mt-3 font-mono-code text-3xl font-extrabold text-white">$3,300 <span class="text-xs font-normal text-slate-400">/ 3 meses</span></div>
+            <ul class="mt-4 space-y-2 text-xs text-slate-300">
+              <li>• 35 créditos ($94 c/u)</li>
+              <li>• Consola Mallen Core</li>
+              <li>• Co-branding en reportes</li>
+            </ul>
+          </div>
+          <button onclick="activarPlan('PLAN_TRIMESTRAL', this)" class="mt-6 w-full rounded-xl border border-slate-700 bg-slate-800/80 py-2.5 text-sm font-semibold text-white hover:border-emerald-400 transition cursor-pointer">
+            Activar Trimestral
+          </button>
+        </div>
+
+        <!-- Anual -->
+        <div class="rounded-2xl border-2 border-emerald-500/60 bg-slate-900/90 p-5 flex flex-col justify-between">
+          <div>
+            <span class="inline-block rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400">Recomendado</span>
+            <h3 class="mt-2 text-lg font-bold text-white">Licencia Anual</h3>
+            <div class="mt-2 font-mono-code text-3xl font-extrabold text-emerald-400">$10,000 <span class="text-xs font-normal text-slate-400">/ año</span></div>
+            <ul class="mt-4 space-y-2 text-xs text-slate-200">
+              <li>• 150 créditos ($66 c/u)</li>
+              <li>• Marca blanca completa</li>
+              <li>• Prioridad y soporte directo</li>
+            </ul>
+          </div>
+          <button onclick="activarPlan('DESPACHO_ANUAL', this)" class="mt-6 w-full rounded-xl bg-emerald-500 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 transition cursor-pointer">
+            Activar Licencia Anual
+          </button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const LICENCIA = 10000;
+    const fmt = n => "$" + Math.round(n).toLocaleString("es-MX");
+    const ids = ["salario", "horas", "clientes", "reventa", "conv"];
+    function calc() {
+      const salario = +document.getElementById("salario").value;
+      const horas = +document.getElementById("horas").value;
+      const clientes = +document.getElementById("clientes").value;
+      const reventa = +document.getElementById("reventa").value;
+      const conv = +document.getElementById("conv").value;
+      const costoDictamen = salario * horas;
+      const horasAnuales = horas * clientes;
+      const nominaAnual = costoDictamen * clientes;
+      const ahorroNeto = Math.max(0, nominaAnual - LICENCIA);
+      const breakEven = Math.ceil(LICENCIA / costoDictamen);
+      const ingresoNuevo = Math.round(clientes * (conv / 100)) * reventa;
+
+      document.getElementById("vSalario").textContent = fmt(salario) + " MXN/h";
+      document.getElementById("vHoras").textContent = horas + " hrs";
+      document.getElementById("vClientes").textContent = clientes + " clientes";
+      document.getElementById("vReventa").textContent = fmt(reventa) + " MXN";
+      document.getElementById("vConv").textContent = conv + "%";
+      document.getElementById("vConvTxt").textContent = conv + "%";
+      document.getElementById("kHoras").textContent = Math.round(horasAnuales) + " hrs";
+      document.getElementById("kNomina").textContent = fmt(nominaAnual);
+      document.getElementById("kAhorro").textContent = ahorroNeto > 0 ? "+" + fmt(ahorroNeto) : "$0";
+      document.getElementById("kBreak").textContent = breakEven + " dictámenes";
+      document.getElementById("bManualTxt").textContent = fmt(nominaAnual) + " MXN";
+      document.getElementById("kIngreso").textContent = fmt(ingresoNuevo) + " MXN/año";
+
+      const maxVal = Math.max(nominaAnual, LICENCIA, 1);
+      document.getElementById("bManual").style.width = Math.min(100, (nominaAnual / maxVal) * 100) + "%";
+      document.getElementById("bMallen").style.width = Math.min(100, (LICENCIA / maxVal) * 100) + "%";
+    }
+    ids.forEach(id => document.getElementById(id).addEventListener("input", calc));
+    calc();
+
+    async function activarPlan(prefix, btn) {
+      const chk = document.getElementById("chkDisclaimer");
+      if (chk && !chk.checked) {
+        const msg = document.getElementById("checkoutMsg");
+        msg.textContent = "Marca la casilla de aceptación de alcance preventivo antes de continuar.";
+        msg.classList.remove("hidden");
+        chk.focus();
+        return;
+      }
+      const orig = btn.textContent;
+      const msg = document.getElementById("checkoutMsg");
+      btn.disabled = true;
+      btn.textContent = "Conectando...";
+      msg.classList.add("hidden");
+      try {
+        const res = await fetch("/api/checkout/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            plan_id: ({
+              CREDITO_INDIVIDUAL: "credito_individual",
+              PLAN_MENSUAL: "plan_mensual",
+              PLAN_TRIMESTRAL: "plan_trimestral",
+              DESPACHO_ANUAL: "plan_anual"
+            })[prefix] || prefix.toLowerCase(),
+            ref_code: prefix + "_" + Date.now(),
+            jurisdiction: "MX",
+            accepted_disclaimer: Boolean(chk && chk.checked),
+            sales_rep: getActiveSalesRep()
+          })
+        });
+        const data = await res.json();
+        if (data.checkout_url) {
+          window.location.href = data.checkout_url;
+        } else {
+          throw new Error(data.error || "No se pudo iniciar el pago");
+        }
+      } catch (e) {
+        msg.textContent = "Error: " + e.message;
+        msg.classList.remove("hidden");
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+  
+    function getActiveSalesRep() {
+      const params = new URLSearchParams(window.location.search);
+      const raw = (params.get("vendedor") || params.get("rep") || "").trim().toUpperCase();
+      if (/^[A-Z0-9_-]{2,32}$/.test(raw)) {
+        try {
+          localStorage.setItem("mallen_sales_rep", raw);
+          localStorage.setItem("mallen_sales_rep_exp", String(Date.now() + 30 * 86400 * 1000));
+        } catch (_) {}
+        return raw;
+      }
+      try {
+        const saved = (localStorage.getItem("mallen_sales_rep") || "").trim().toUpperCase();
+        const exp = Number(localStorage.getItem("mallen_sales_rep_exp") || "0");
+        if (saved && /^[A-Z0-9_-]{2,32}$/.test(saved) && exp > Date.now()) {
+          return saved;
+        }
+        localStorage.removeItem("mallen_sales_rep");
+        localStorage.removeItem("mallen_sales_rep_exp");
+      } catch (_) {}
+      return "";
+    }
+    getActiveSalesRep();
+  </script>
+</body>
+</html>

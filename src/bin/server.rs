@@ -63,6 +63,10 @@ struct PaymentRequest {
     jurisdiction: Option<String>,
     #[serde(default)]
     locale: Option<String>,
+    #[serde(default)]
+    plan_id: Option<String>,
+    #[serde(default)]
+    sales_rep: Option<String>,
 }
 
 fn resolve_coupon_price_mxn(raw_coupon: Option<&str>, base_price_mxn: u32) -> Result<(u32, Option<String>), &'static str> {
@@ -85,6 +89,40 @@ fn resolve_coupon_price_mxn(raw_coupon: Option<&str>, base_price_mxn: u32) -> Re
         Ok((375, Some(code)))
     } else {
         Err("Cupón inválido o no vigente")
+    }
+}
+
+const DISCLAIMER_VERSION: &str = "v2026.1";
+
+#[derive(Clone, Copy, Debug)]
+struct CorePlanSpec {
+    slug: &'static str,
+    amount_mxn: u32,
+    credits: i64,
+    validity_days: i64,
+}
+
+fn resolve_core_plan(plan_id: Option<&str>, ref_code: &str) -> Option<CorePlanSpec> {
+    if let Some(raw) = plan_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return match raw.to_ascii_lowercase().as_str() {
+            "credito_individual" => Some(CorePlanSpec { slug: "credito_individual", amount_mxn: 300, credits: 1, validity_days: 365 }),
+            "plan_mensual" => Some(CorePlanSpec { slug: "plan_mensual", amount_mxn: 1_290, credits: 10, validity_days: 30 }),
+            "plan_trimestral" => Some(CorePlanSpec { slug: "plan_trimestral", amount_mxn: 3_300, credits: 35, validity_days: 90 }),
+            "plan_anual" | "despacho_anual" => Some(CorePlanSpec { slug: "plan_anual", amount_mxn: 10_000, credits: 150, validity_days: 365 }),
+            _ => None,
+        };
+    }
+    let up = ref_code.trim().to_ascii_uppercase();
+    if up.starts_with("CREDITO_INDIVIDUAL") {
+        Some(CorePlanSpec { slug: "credito_individual", amount_mxn: 300, credits: 1, validity_days: 365 })
+    } else if up.starts_with("PLAN_MENSUAL") {
+        Some(CorePlanSpec { slug: "plan_mensual", amount_mxn: 1_290, credits: 10, validity_days: 30 })
+    } else if up.starts_with("PLAN_TRIMESTRAL") {
+        Some(CorePlanSpec { slug: "plan_trimestral", amount_mxn: 3_300, credits: 35, validity_days: 90 })
+    } else if up.starts_with("DESPACHO_ANUAL") {
+        Some(CorePlanSpec { slug: "plan_anual", amount_mxn: 10_000, credits: 150, validity_days: 365 })
+    } else {
+        None
     }
 }
 
@@ -171,6 +209,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/partner/batch_scan", post(handle_partner_batch_scan))
         .route("/despacho", get(handle_despacho_portal))
         .route("/api/agency/me", get(handle_agency_me))
+        .route("/api/agency/activation", get(handle_agency_activation))
+        .route("/api/agency/branding", post(handle_agency_branding))
+        .route(
+            "/api/agency/branding/logo",
+            post(handle_agency_branding_logo)
+                .get(handle_agency_branding_logo_get)
+                .layer(axum::extract::DefaultBodyLimit::max(512 * 1024)),
+        )
         .route("/api/rag/ask", post(handle_rag_query))
         .route("/health", get(|| async { "OK" }))
         .route("/checkout", get(handle_checkout))
@@ -186,7 +232,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(CorsLayer::permissive())
         .with_state(state);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], 8080));
+    let addr = SocketAddr::from(([127, 0, 0, 1], 8080));
     println!(" Servidor escuchando en http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -1187,6 +1233,37 @@ async fn handle_exit_intent_micro_pdf(
         .map(|v| v.trim().to_uppercase())
         .unwrap_or_else(|| "MX".to_string());
 
+    if clean_tax.starts_with("DESPACHO_ANUAL") {
+        let http_client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        return match worker_inegi_engine::engine::payment::create_checkout_session(
+            &http_client,
+            &clean_tax,
+            10_000,
+        )
+        .await
+        {
+            Ok(session) => (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "checkout_url": session.checkout_url,
+                    "session_id": session.session_id,
+                    "amount_mxn": 10000,
+                    "plan": "despacho_anual"
+                })),
+            )
+                .into_response(),
+            Err(e) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"ok": false, "error": e})),
+            )
+                .into_response(),
+        };
+    }
+
     if matches!(jur.as_str(), "DE" | "AT" | "CH") {
         let emp_count: u32 = q
             .get("emp")
@@ -1451,6 +1528,19 @@ async fn download_zip_handler(
         .unwrap_or("")
         .trim()
         .to_string();
+    if !partner_key.is_empty() {
+        let sess_tok = headers
+            .get("x-session-token")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .trim();
+        if !state.db.verify_agency_session(&partner_key, sess_tok).await.unwrap_or(false) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "ok": false, "error": "Sesión cerrada: esta llave se abrió en otro equipo. Vuelve a iniciar sesión." })),
+            ).into_response();
+        }
+    }
     let partner_sig = if !partner_key.is_empty() {
         state.db.check_agency_access(&partner_key, &clean_tax).await.ok().flatten()
     } else {
@@ -2045,7 +2135,7 @@ async fn render_checkout_page_with_state(state: Arc<AppState>, raw_ref: String) 
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Activación de Blindaje Corporativo — FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>
         html, body {{ overflow-x: hidden; max-width: 100vw; font-family: 'Inter', sans-serif; }}
@@ -2406,6 +2496,315 @@ async fn render_checkout_page_with_state(state: Arc<AppState>, raw_ref: String) 
 
 
 
+fn escape_html_text(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn mask_api_key_for_log(api_key: &str) -> String {
+    let trimmed = api_key.trim();
+    if trimmed.len() <= 14 {
+        "***".to_string()
+    } else {
+        let prefix: String = trimmed.chars().take(12).collect();
+        let suffix: String = trimmed
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        format!("{}****{}", prefix, suffix)
+    }
+}
+
+fn is_valid_recipient_email(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty()
+        || s.len() > 254
+        || s.chars().any(|c| c.is_whitespace() || c.is_control())
+        || s.eq_ignore_ascii_case("cliente@mallen.lat")
+    {
+        return false;
+    }
+    let Some((local, domain)) = s.split_once('@') else {
+        return false;
+    };
+    !local.is_empty() && !domain.contains('@') && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+}
+
+fn extract_admin_email(from_addr: &str) -> String {
+    if let Some(start) = from_addr.find('<') {
+        if let Some(end) = from_addr[start + 1..].find('>') {
+            let candidate = from_addr[start + 1..start + 1 + end].trim();
+            if !candidate.is_empty() && candidate.contains('@') {
+                return candidate.to_string();
+            }
+        }
+    }
+    let trimmed = from_addr.trim();
+    if trimmed.contains('@') && !trimmed.contains(' ') {
+        trimmed.to_string()
+    } else {
+        "contacto@mallen.lat".to_string()
+    }
+}
+
+async fn deliver_mail_with_retry(
+    http_client: &reqwest::Client,
+    from_addr: &str,
+    to_addr: &str,
+    subject: &str,
+    text_body: &str,
+    html_body: &str,
+    session_id: &str,
+    masked_key: &str,
+) -> bool {
+    let resend_key = std::env::var("RESEND_API_KEY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let webhook_url = std::env::var("MALLEN_MAIL_WEBHOOK_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if resend_key.is_none() && webhook_url.is_none() {
+        eprintln!(
+            "[MAIL_BACKUP_SKIPPED] session_id={} key={} reason=no_mail_provider_configured",
+            session_id, masked_key
+        );
+        return false;
+    }
+
+    let backoffs = [0u64, 2, 8];
+    for (attempt, delay_secs) in backoffs.iter().enumerate() {
+        if *delay_secs > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(*delay_secs)).await;
+        }
+
+        let outcome = if let Some(ref rk) = resend_key {
+            let payload = serde_json::json!({
+                "from": from_addr,
+                "to": [to_addr],
+                "subject": subject,
+                "text": text_body,
+                "html": html_body
+            });
+            http_client
+                .post("https://api.resend.com/emails")
+                .bearer_auth(rk)
+                .json(&payload)
+                .send()
+                .await
+        } else if let Some(ref wu) = webhook_url {
+            let payload = serde_json::json!({
+                "from": from_addr,
+                "to": to_addr,
+                "subject": subject,
+                "text": text_body,
+                "html": html_body,
+                "session_id": session_id
+            });
+            http_client.post(wu).json(&payload).send().await
+        } else {
+            return false;
+        };
+
+        match outcome {
+            Ok(resp) if resp.status().is_success() => {
+                println!(
+                    "[MAIL_BACKUP_SENT] session_id={} key={} attempt={}",
+                    session_id,
+                    masked_key,
+                    attempt + 1
+                );
+                return true;
+            }
+            Ok(resp) => {
+                let status = resp.status();
+                let is_retryable = status.as_u16() == 429 || status.is_server_error();
+                let body_txt = resp.text().await.unwrap_or_default();
+                eprintln!(
+                    "[MAIL_BACKUP_ERROR] session_id={} key={} attempt={} status={} retryable={} body={}",
+                    session_id,
+                    masked_key,
+                    attempt + 1,
+                    status,
+                    is_retryable,
+                    body_txt
+                );
+                if !is_retryable {
+                    return false;
+                }
+            }
+            Err(e) => {
+                eprintln!(
+                    "[MAIL_BACKUP_ERROR] session_id={} key={} attempt={} retryable=true err={}",
+                    session_id,
+                    masked_key,
+                    attempt + 1,
+                    e
+                );
+            }
+        }
+    }
+    false
+}
+
+async fn send_agency_api_key_backup_email(
+    db: &worker_inegi_engine::engine::db::DbState,
+    http_client: &reqwest::Client,
+    to_email: &str,
+    partner_name: &str,
+    api_key: &str,
+    plan_slug: &str,
+    credits: i64,
+    validity_days: i64,
+    session_id: &str,
+) {
+    let masked_key = mask_api_key_for_log(api_key);
+
+    match db.is_backup_email_sent(session_id).await {
+        Ok(true) => {
+            println!(
+                "[MAIL_BACKUP_DEDUPED] session_id={} key={}",
+                session_id, masked_key
+            );
+            return;
+        }
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!(
+                "[MAIL_BACKUP_WARN] session_id={} key={} check_err={}",
+                session_id, masked_key, e
+            );
+        }
+    }
+
+    let base_url = std::env::var("MALLEN_BASE_URL")
+        .unwrap_or_else(|_| "https://mallen.lat".to_string());
+    let base_trimmed = base_url.trim_end_matches('/');
+    let portal_url = format!("{}/despacho", base_trimmed);
+    let activation_url = format!("{}/activacion.html?session_id={}", base_trimmed, session_id);
+    let from_addr = std::env::var("MALLEN_MAIL_FROM")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Firma Mallen <contacto@mallen.lat>".to_string());
+
+    let clean_to = to_email.trim();
+    if !is_valid_recipient_email(clean_to) {
+        eprintln!(
+            "[MAIL_BACKUP_SKIPPED] session_id={} key={} reason=invalid_or_placeholder_email",
+            session_id, masked_key
+        );
+        let admin_to = extract_admin_email(&from_addr);
+        let alert_subj = format!("[Mallen Core] Pago sin correo de cliente — session {}", session_id);
+        let alert_text = format!(
+            "Se aprovisionó una cuenta sin correo válido del cliente.\n\
+             - Session ID: {}\n\
+             - Despacho: {}\n\
+             - Plan: {} ({} créditos, {} días)\n\
+             - API Key (enmascarada): {}",
+            session_id, partner_name, plan_slug, credits, validity_days, masked_key
+        );
+        let alert_html = format!(
+            "<p>Se aprovisionó una cuenta sin correo válido del cliente:</p><ul><li><strong>Session ID:</strong> {}</li><li><strong>Despacho:</strong> {}</li><li><strong>Plan:</strong> {} ({} créditos, {} días)</li><li><strong>API Key:</strong> {}</li></ul>",
+            escape_html_text(session_id),
+            escape_html_text(partner_name),
+            escape_html_text(plan_slug),
+            credits,
+            validity_days,
+            escape_html_text(&masked_key)
+        );
+        if deliver_mail_with_retry(
+            http_client,
+            &from_addr,
+            &admin_to,
+            &alert_subj,
+            &alert_text,
+            &alert_html,
+            session_id,
+            &masked_key,
+        )
+        .await
+        {
+            let marker = format!("ADMIN_ALERT:{}", Utc::now().to_rfc3339());
+            let _ = db.mark_backup_email_sent(session_id, &marker).await;
+        }
+        return;
+    }
+
+    let subject = format!("Tu llave de acceso Mallen Core ({}) — Respaldo de cuenta", plan_slug);
+    let text_body = format!(
+        "Hola {partner},\n\n\
+         Tu pago ha sido confirmado y tu cuenta de Mallen Core está activa.\n\n\
+         - Plan: {plan}\n\
+         - Créditos acreditados: {credits}\n\
+         - Vigencia: {days} días\n\
+         - API Key: {key}\n\n\
+         Portal de despacho: {portal}\n\
+         Comprobante / activación: {act}\n\n\
+         Guarda esta llave en un lugar seguro. Si tienes dudas, responde a este correo.",
+        partner = partner_name,
+        plan = plan_slug,
+        credits = credits,
+        days = validity_days,
+        key = api_key,
+        portal = portal_url,
+        act = activation_url
+    );
+
+    let html_body = format!(
+        "<div style=\"font-family:sans-serif;line-height:1.5;color:#0f172a;max-width:560px\">\
+         <h2 style=\"margin:0 0 12px\">Cuenta Mallen Core activa</h2>\
+         <p>Hola <strong>{partner}</strong>, confirmamos tu pago y acreditamos tu cuenta:</p>\
+         <ul>\
+           <li><strong>Plan:</strong> {plan}</li>\
+           <li><strong>Créditos acreditados:</strong> {credits}</li>\
+           <li><strong>Vigencia:</strong> {days} días</li>\
+         </ul>\
+         <p style=\"margin:16px 0 6px\"><strong>Tu API Key:</strong></p>\
+         <code style=\"display:inline-block;padding:10px 14px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;font-size:14px\">{key}</code>\
+         <p style=\"margin:18px 0 0\"><a href=\"{portal}\">Abrir Portal de Despacho</a> · <a href=\"{act}\">Ver Activación</a></p>\
+         </div>",
+        partner = escape_html_text(partner_name),
+        plan = escape_html_text(plan_slug),
+        credits = credits,
+        days = validity_days,
+        key = escape_html_text(api_key),
+        portal = escape_html_text(&portal_url),
+        act = escape_html_text(&activation_url)
+    );
+
+    if deliver_mail_with_retry(
+        http_client,
+        &from_addr,
+        clean_to,
+        &subject,
+        &text_body,
+        &html_body,
+        session_id,
+        &masked_key,
+    )
+    .await
+    {
+        let sent_at = Utc::now().to_rfc3339();
+        if let Err(e) = db.mark_backup_email_sent(session_id, &sent_at).await {
+            eprintln!(
+                "[MAIL_BACKUP_WARN] session_id={} key={} mark_err={}",
+                session_id, masked_key, e
+            );
+        }
+    }
+}
+
 async fn create_payment_session(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -2414,7 +2813,10 @@ async fn create_payment_session(
     if payload.accepted_disclaimer == Some(false) {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"error": "Debe aceptar el Disclaimer de Alcance Pericial"})),
+            Json(json!({
+                "ok": false,
+                "error": "Debe aceptar explícitamente el Disclaimer de Alcance Preventivo antes de continuar."
+            })),
         )
             .into_response();
     }
@@ -2426,6 +2828,122 @@ async fn create_payment_session(
         .unwrap_or("MX")
         .trim()
         .to_uppercase();
+    let requested_plan_id = payload.plan_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let core_plan = resolve_core_plan(requested_plan_id, &clean_tax);
+    if requested_plan_id.is_some() && core_plan.is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "Plan Mallen Core inválido o no reconocido."
+            })),
+        )
+            .into_response();
+    }
+    if let Some(plan_spec) = core_plan {
+        let plan_slug = plan_spec.slug;
+        let amount_mxn = plan_spec.amount_mxn;
+        if payload.accepted_disclaimer != Some(true) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "Debe aceptar explícitamente el Disclaimer de Alcance Preventivo antes de continuar."
+                })),
+            )
+                .into_response();
+        }
+
+        let client_ip: String = headers
+            .get("cf-connecting-ip")
+            .or_else(|| headers.get("x-real-ip"))
+            .or_else(|| headers.get("x-forwarded-for"))
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown")
+            .chars()
+            .take(64)
+            .collect();
+        let user_agent: String = headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown")
+            .chars()
+            .take(512)
+            .collect();
+        let disclaimer_sha256 = StripeDisputeGuard::compute_disclaimer_hash();
+        let accepted_at_utc = Utc::now().to_rfc3339();
+
+        let clean_sales_rep = payload
+            .sales_rep
+            .as_deref()
+            .map(worker_inegi_engine::engine::db::sanitize_sales_rep)
+            .filter(|s| !s.is_empty());
+
+        return match worker_inegi_engine::engine::payment::create_checkout_session_for_plan(
+            &state.http_client,
+            &clean_tax,
+            amount_mxn,
+            plan_slug,
+            clean_sales_rep.as_deref(),
+        )
+        .await
+        {
+            Ok(session) => {
+                if let Err(e) = state
+                    .db
+                    .save_checkout_evidence(
+                        &session.session_id,
+                        &clean_tax,
+                        plan_slug,
+                        amount_mxn as i64,
+                        &client_ip,
+                        &user_agent,
+                        DISCLAIMER_VERSION,
+                        &disclaimer_sha256,
+                        &accepted_at_utc,
+                    )
+                    .await
+                {
+                    eprintln!(
+                        "[ORPHAN_SESSION_AUDIT] session_id={:?} ref_code={:?} plan={:?} ip={:?} sha256={:?} err={:?}",
+                        session.session_id, clean_tax, plan_slug, client_ip, disclaimer_sha256, e
+                    );
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "ok": false,
+                            "error": "No se pudo registrar la evidencia de aceptación. Intenta nuevamente."
+                        })),
+                    )
+                        .into_response();
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "ok": true,
+                        "checkout_url": session.checkout_url,
+                        "session_id": session.session_id,
+                        "amount_mxn": amount_mxn,
+                        "plan": plan_slug,
+                        "disclaimer_version": DISCLAIMER_VERSION,
+                        "disclaimer_sha256": disclaimer_sha256
+                    })),
+                )
+                    .into_response()
+            }
+            Err(e) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"ok": false, "error": e})),
+            )
+                .into_response(),
+        };
+    }
+
     if matches!(jur.as_str(), "DE" | "AT" | "CH") {
         let env_key = if jur == "CH" { "MALLEN_KIT_PRICE_CHF" } else { "MALLEN_KIT_PRICE_EUR" };
         let price_units: u32 = std::env::var(env_key)
@@ -2689,6 +3207,126 @@ async fn handle_payment_webhook(
         }
     }
 
+    let meta_plan_id = parsed["data"]["object"]["metadata"]["plan_id"].as_str();
+    let core_provision = resolve_core_plan(meta_plan_id, &tax_id);
+
+    if let Some(plan_spec) = core_provision {
+        let plan_slug = plan_spec.slug;
+        let credits = plan_spec.credits;
+        let validity_days = plan_spec.validity_days;
+        let expected_centavos = (plan_spec.amount_mxn as i64) * 100;
+
+        let session_id = parsed["data"]["object"]["id"]
+            .as_str()
+            .unwrap_or(&event_id);
+        let amount_total = parsed["data"]["object"]["amount_total"].as_i64();
+        let currency = parsed["data"]["object"]["currency"]
+            .as_str()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if has_wh_secret || amount_total.is_some() {
+            if amount_total != Some(expected_centavos) || currency != "mxn" {
+                eprintln!(
+                    "[WEBHOOK] CRITICAL AMOUNT_OR_CURRENCY_MISMATCH session_id={:?} plan={:?} expected_centavos={} got_amount={:?} got_currency={:?}",
+                    session_id, plan_slug, expected_centavos, amount_total, currency
+                );
+                return (
+                    StatusCode::OK,
+                    Json(json!({
+                        "status": "REJECTED_AMOUNT_MISMATCH",
+                        "plan": plan_slug,
+                        "session_id": session_id
+                    })),
+                );
+            }
+        }
+
+        let stripe_cust = parsed["data"]["object"]["customer"]
+            .as_str()
+            .unwrap_or("");
+        let email = parsed["data"]["object"]["customer_details"]["email"]
+            .as_str()
+            .or_else(|| parsed["data"]["object"]["customer_email"].as_str())
+            .unwrap_or("cliente@mallen.lat");
+        let partner_name = parsed["data"]["object"]["customer_details"]["name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Despacho Aliado");
+
+        let sales_rep_raw = parsed["data"]["object"]["metadata"]["sales_rep"]
+            .as_str()
+            .unwrap_or("");
+        let sales_rep = worker_inegi_engine::engine::db::sanitize_sales_rep(sales_rep_raw);
+
+        return match state
+            .db
+            .provision_agency_from_checkout(
+                session_id,
+                stripe_cust,
+                plan_slug,
+                credits,
+                validity_days,
+                email,
+                partner_name,
+                &sales_rep,
+            )
+            .await
+        {
+            Ok(api_key) => {
+                let mail_state = state.clone();
+                let mail_to = email.to_string();
+                let mail_partner = partner_name.to_string();
+                let mail_key = api_key.clone();
+                let mail_plan = plan_slug.to_string();
+                let mail_session = session_id.to_string();
+                tokio::spawn(async move {
+                    send_agency_api_key_backup_email(
+                        &mail_state.db,
+                        &mail_state.http_client,
+                        &mail_to,
+                        &mail_partner,
+                        &mail_key,
+                        &mail_plan,
+                        credits,
+                        validity_days,
+                        &mail_session,
+                    )
+                    .await;
+                });
+                let paid_at = Utc::now().to_rfc3339();
+                match state.db.mark_checkout_evidence_paid(session_id, &paid_at).await {
+                    Ok(0) => eprintln!(
+                        "[WEBHOOK] WARN mark_checkout_evidence_paid({:?}): 0 filas actualizadas (sesión sin evidencia previa)",
+                        session_id
+                    ),
+                    Ok(_) => {}
+                    Err(e) => eprintln!(
+                        "[WEBHOOK] WARN mark_checkout_evidence_paid({:?}): {:?}",
+                        session_id, e
+                    ),
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "status": "AGENCY_PROVISIONED",
+                        "plan": plan_slug,
+                        "credits": credits,
+                        "validity_days": validity_days,
+                        "session_id": session_id
+                    })),
+                )
+            },
+            Err(e) => {
+                eprintln!("[WEBHOOK] ERROR provision_agency_from_checkout({}): {}", session_id, e);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"status": "PROVISION_ERROR", "error": e})),
+                )
+            }
+        };
+    }
+
     if let Err(e) = state.db.update_status_to_paid(&tax_id).await {
         eprintln!("[v157] WARN update_status_to_paid({}): {}", tax_id, e);
     }
@@ -2795,7 +3433,7 @@ async fn handle_privacy() -> impl IntoResponse {
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Aviso de Privacidad Integral — FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>body { font-family: 'Inter', sans-serif; background-color: #f8fafc; } .font-mono-code { font-family: 'JetBrains Mono', monospace; }</style>
     <script src="/js/quantum-lights.js?v=2026.25" defer></script>
@@ -2838,7 +3476,7 @@ async fn handle_terms() -> impl IntoResponse {
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Términos del Servicio & Alcance Pericial — FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>body { font-family: 'Inter', sans-serif; background-color: #f8fafc; } .font-mono-code { font-family: 'JetBrains Mono', monospace; }</style>
     <script src="/js/quantum-lights.js?v=2026.25" defer></script>
@@ -2940,7 +3578,7 @@ fn render_validez_detail(slug: &str) -> Html<String> {
             "Sincronización determinística entre padrones públicos y telemetría pasiva OSINT.",
             "STPS (39 NOMs) • SAT (CFF) • IMSS (LSS/REPSE) • SABG (LFPDPPP) • PROFECO (LFPC)",
             "El motor pericial cruza en menos de 2 milisegundos los padrones públicos del INEGI DENUE, SAT Art. 69 y 69-B, STPS REPSE y SFP Sancionados con la telemetría TLS/DOM del dominio auditado.",
-            "Cada hallazgo se cuantifica conforme al valor vigente de la Unidad de Medida y Actualización ($113.14 MXN) y al tabulador oficial aplicable al estrato de personal de la empresa."
+            "Cada hallazgo se cuantifica conforme al valor vigente de la Unidad de Medida y Actualización ($117.31 MXN) y al tabulador oficial aplicable al estrato de personal de la empresa."
         ),
     };
 
@@ -2950,7 +3588,7 @@ fn render_validez_detail(slug: &str) -> Html<String> {
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{title} — Validez Probatoria | FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>body {{ font-family: 'Inter', sans-serif; }} .font-mono-code {{ font-family: 'JetBrains Mono', monospace; }}</style>
     <script src="/js/quantum-lights.js?v=2026.25" defer></script>
@@ -3104,7 +3742,7 @@ async fn handle_dedicated_normativa_page() -> impl IntoResponse {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FIRMA MALLEN® — Directorio Normativo Federal (39 NOMs STPS y 37 Vectores de Inspección)</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.77">
   <script src="/js/theme-init.js?v=2026.128"></script>
@@ -3176,7 +3814,7 @@ async fn handle_dedicated_radar_dof_page() -> impl IntoResponse {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FIRMA MALLEN® — Radar Regulatorio Diario del DOF</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.77">
   <script src="/js/theme-init.js?v=2026.128"></script>
@@ -3921,134 +4559,6 @@ fn extract_rfc_candidate(text: &str) -> Option<String> {
     None
 }
 
-fn resolve_wa_coupon(lower: &str) -> String {
-    if lower.contains("campo375") {
-        return "CAMPO375".to_string();
-    }
-    if lower.contains("wa375") {
-        return "WA375".to_string();
-    }
-    match std::env::var("WA_DEFAULT_COUPON") {
-        Ok(val) if val.trim().eq_ignore_ascii_case("CAMPO375") => "CAMPO375".to_string(),
-        _ => "WA375".to_string(),
-    }
-}
-
-fn rule_based_wa_reply(lower: &str, coupon: &str, checkout_url: &str) -> String {
-    let trimmed = lower.trim();
-    if lower.contains("estafa")
-        || lower.contains("fraude")
-        || lower.contains("falso")
-        || lower.contains("seguro")
-        || lower.contains("confiar")
-        || lower.contains("real")
-    {
-        format!(
-            "Totalmente entendible preguntar. El pago se procesa directo en la pasarela oficial de Stripe (3D Secure, no guardamos datos de tarjeta), emitimos factura CFDI 4.0 y puedes validar nuestra plataforma en https://mallen.lat.\n\nAquí puedes revisar todo antes de pagar:\n{}",
-            checkout_url
-        )
-    } else if lower.contains("datos")
-        || lower.contains("donde sacaron")
-        || lower.contains("dónde sacaron")
-        || lower.contains("mi numero")
-        || lower.contains("mi número")
-        || lower.contains("privacidad")
-        || lower.contains("denue")
-    {
-        "Tu contacto y giro empresarial provienen únicamente de directorios públicos oficiales (DENUE / INEGI y registros abiertos). No manejamos bases privadas; si prefieres que no te escribamos, solo dime \"baja\" y listo.".to_string()
-    } else if lower.contains("contador")
-        || lower.contains("abogado")
-        || lower.contains("despacho")
-        || lower.contains("ya tengo")
-    {
-        format!(
-            "Justo esto complementa a tu contador o abogado, no los sustituye. Les entrega el expediente preventivo ya armado (STPS, materialidad SAT 69-B y LFPDPPP) con plantillas editables listas para firma, ahorrándoles horas de redacción.\n\nCon {} queda en $375 MXN:\n{}",
-            coupon, checkout_url
-        )
-    } else if lower.contains("oxxo")
-        || lower.contains("transferencia")
-        || lower.contains("spei")
-        || lower.contains("efectivo")
-        || lower.contains("tarjeta")
-        || lower.contains("meses")
-        || lower.contains("msi")
-        || lower.contains("como pago")
-        || lower.contains("cómo pago")
-    {
-        format!(
-            "Dentro de la pasarela oficial de Stripe puedes pagar con tarjeta (débito/crédito), Meses sin Intereses, Apple/Google Pay o en efectivo en OXXO. El total con el código {} es de $375 MXN IVA incluido:\n{}",
-            coupon, checkout_url
-        )
-    } else if lower.contains("factura") || lower.contains("cfdi") || lower.contains("iva") {
-        format!(
-            "Sí, claro. Los $375 MXN ya incluyen IVA y te emitimos factura CFDI 4.0. Si me pasas tu RFC te mando el enlace precargado con tus datos, o puedes entrar directo aquí:\n{}",
-            checkout_url
-        )
-    } else if lower.contains("tarda")
-        || lower.contains("entrega")
-        || lower.contains("cuando")
-        || lower.contains("cuándo")
-        || lower.contains("formato")
-        || lower.contains("pdf")
-        || lower.contains("zip")
-    {
-        format!(
-            "La entrega es inmediata: en cuanto se confirma el pago descargas tu paquete ZIP con el dictamen completo (37 vectores), las plantillas jurídicas editables y el sello criptográfico SHA-256.\n\nEnlace con descuento {}:\n{}",
-            coupon, checkout_url
-        )
-    } else if lower.contains("barato")
-        || lower.contains("truco")
-        || lower.contains("por que 375")
-        || lower.contains("por qué 375")
-        || lower.contains("descuento")
-    {
-        format!(
-            "El precio regular en portal es de $3,000 MXN, pero el código {} aplica tarifa preferencial de $375 MXN (IVA incluido) porque tu empresa ya está pre-indexada y el flujo de entrega es 100% automatizado.\n\nAquí lo puedes activar:\n{}",
-            coupon, checkout_url
-        )
-    } else if lower.contains("llamar")
-        || lower.contains("llamada")
-        || lower.contains("hablar")
-        || lower.contains("persona")
-        || lower.contains("asesor")
-    {
-        format!(
-            "Para mantener la tarifa preferencial de $375 MXN todo el proceso es digital y por este chat. Cuéntame aquí mismo qué duda puntual tienes y te respondo directo, o revisa el detalle en:\n{}",
-            checkout_url
-        )
-    } else if lower.contains("que incluye")
-        || lower.contains("qué incluye")
-        || lower.contains("informacion")
-        || lower.contains("información")
-        || lower.contains("info")
-        || lower.contains("precio")
-        || lower.contains("costo")
-        || lower.contains("cuanto")
-        || lower.contains("cuánto")
-    {
-        format!(
-            "El Kit de Blindaje Preventivo (STPS, SAT 69-B y LFPDPPP) incluye:\n• Dictamen técnico completo (37 vectores)\n• Plantillas jurídicas editables listas para firma\n• Sello SHA-256 + factura CFDI 4.0\n\nCon el código {} queda hoy en $375 MXN (precio regular $3,000 MXN):\n{}",
-            coupon, checkout_url
-        )
-    } else if matches!(trimmed, "si" | "sí" | "si." | "sí." | "si!" | "sí!" | "ok" | "va")
-        || lower.contains("manda")
-        || lower.contains("pasa")
-        || lower.contains("link")
-        || lower.contains("enlace")
-        || lower.contains("interesa")
-    {
-        format!(
-            "Perfecto, aquí tienes el enlace con el cupón {} ya aplicado ($375 MXN IVA incluido):\n{}\n\nSi quieres que te salga precargado con los datos de tu empresa, respóndeme con tu RFC.",
-            coupon, checkout_url
-        )
-    } else {
-        format!(
-            "Hola, te escribo de Firma Mallen. Tenemos activo el código {} para que descargues el Kit de Blindaje Preventivo (STPS / SAT / Privacidad) en $375 MXN en lugar de $3,000 MXN.\n\nSi me pasas tu RFC te mando el enlace precargado, o puedes verlo directo aquí:\n{}",
-            coupon, checkout_url
-        )
-    }
-}
-
 const WA_BASE_PRICE_MXN: &str = "$3,000 MXN";
 const WA_CRM_DB_PATH: &str = "data/wa_crm.sqlite";
 const WA_KNOWLEDGE_PATH: &str = "data/wa_knowledge.md";
@@ -4632,6 +5142,11 @@ async fn handle_agency_me(
         .trim();
     match state.db.get_agency_account(key).await {
         Ok(Some(acc)) => {
+            let session_token = if acc.active {
+                state.db.rotate_agency_session(key).await.unwrap_or_default()
+            } else {
+                String::new()
+            };
             let jobs = state.db.list_agency_jobs(key).await.unwrap_or_default();
             let jobs_json: Vec<_> = jobs
                 .into_iter()
@@ -4641,11 +5156,14 @@ async fn handle_agency_me(
                 StatusCode::OK,
                 Json(json!({
                     "ok": true,
+                    "session_token": session_token,
                     "partner_name": acc.partner_name,
                     "plan": acc.plan,
                     "credits_remaining": acc.credits_remaining,
                     "trial_expires_at": acc.trial_expires_at,
                     "active": acc.active,
+                    "color_primario_hex": acc.color_primario_hex,
+                    "logo_path": acc.logo_path,
                     "jobs": jobs_json
                 })),
             )
@@ -4659,63 +5177,397 @@ async fn handle_agency_me(
     }
 }
 
+async fn handle_agency_activation(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> impl IntoResponse {
+    let sid = q.get("session_id").map(|s| s.trim()).unwrap_or("");
+    if sid.len() < 8 {
+        return (StatusCode::OK, Json(json!({"ready": false})));
+    }
+    match state.db.get_agency_by_session(sid).await {
+        Ok(Some((api_key, plan, credits))) => (
+            StatusCode::OK,
+            Json(json!({
+                "ready": true,
+                "api_key": api_key,
+                "plan": plan,
+                "credits": credits
+            })),
+        ),
+        Ok(None) => (StatusCode::OK, Json(json!({"ready": false}))),
+        Err(e) => {
+            eprintln!("[ACTIVATION] ERROR DB get_agency_by_session({}): {}", sid, e);
+            (StatusCode::OK, Json(json!({"ready": false})))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct AgencyBrandingRequest {
+    partner_name: String,
+    color_primario_hex: String,
+    #[serde(default)]
+    clear_logo: bool,
+}
+
+async fn handle_agency_branding(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<AgencyBrandingRequest>,
+) -> impl IntoResponse {
+    let key = headers
+        .get("x-partner-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    if key.is_empty() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "error": "Llave de despacho requerida" })),
+        )
+            .into_response();
+    }
+    let acc = match state.db.get_agency_account(key).await {
+        Ok(Some(a)) if a.active => a,
+        _ => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "ok": false, "error": "Llave de despacho inválida o inactiva" })),
+            )
+                .into_response();
+        }
+    };
+    let sess_tok = headers
+        .get("x-session-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim();
+    if !state.db.verify_agency_session(key, sess_tok).await.unwrap_or(false) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "error": "Sesión cerrada: esta llave se abrió en otro equipo. Vuelve a iniciar sesión." })),
+        )
+            .into_response();
+    }
+
+    let clean_name = payload.partner_name.trim();
+    if clean_name.chars().count() < 2
+        || clean_name.chars().count() > 80
+        || clean_name.chars().any(|c| c.is_control())
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "El nombre comercial debe tener entre 2 y 80 caracteres válidos." })),
+        )
+            .into_response();
+    }
+
+    let raw_color = payload.color_primario_hex.trim();
+    if raw_color.len() != 7
+        || !raw_color.starts_with('#')
+        || !raw_color[1..].chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Color inválido. Usa formato hexadecimal #RRGGBB." })),
+        )
+            .into_response();
+    }
+    let clean_color = raw_color.to_lowercase();
+
+    match state
+        .db
+        .update_agency_branding(key, clean_name, &clean_color, payload.clear_logo)
+        .await
+    {
+        Ok(n) if n > 0 => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "partner_name": clean_name,
+                "color_primario_hex": clean_color,
+                "logo_path": if payload.clear_logo { "" } else { acc.logo_path.as_str() }
+            })),
+        )
+            .into_response(),
+        Ok(_) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "error": "Cuenta no encontrada o inactiva" })),
+        )
+            .into_response(),
+        Err(e) => {
+            eprintln!("[BRANDING] ERROR update_agency_branding: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "No se pudo guardar la marca blanca" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+async fn handle_agency_branding_logo(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    const MAX_LOGO_BYTES: usize = 512 * 1024;
+    let key = headers
+        .get("x-partner-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    if key.is_empty() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "error": "Llave de despacho requerida" })),
+        )
+            .into_response();
+    }
+    match state.db.get_agency_account(key).await {
+        Ok(Some(a)) if a.active => {}
+        _ => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "ok": false, "error": "Llave de despacho inválida o inactiva" })),
+            )
+                .into_response();
+        }
+    }
+    let sess_tok = headers
+        .get("x-session-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim();
+    if !state.db.verify_agency_session(key, sess_tok).await.unwrap_or(false) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "error": "Sesión cerrada: esta llave se abrió en otro equipo. Vuelve a iniciar sesión." })),
+        )
+            .into_response();
+    }
+
+    if body.is_empty() || body.len() > MAX_LOGO_BYTES {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "El logo PNG debe pesar entre 1 byte y 512 KB." })),
+        )
+            .into_response();
+    }
+    if !body.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Formato inválido. Solo se aceptan imágenes PNG reales." })),
+        )
+            .into_response();
+    }
+
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(key.as_bytes());
+    let digest = format!("{:x}", hasher.finalize());
+    let filename = format!("logo_{}.png", &digest[..16]);
+    let tmp_filename = format!("{}.tmp", filename);
+
+    let dir = std::path::Path::new("data/agency_logos");
+    if let Err(e) = tokio::fs::create_dir_all(dir).await {
+        eprintln!("[BRANDING] ERROR create_dir_all: {:?}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "No se pudo preparar almacenamiento de logos" })),
+        )
+            .into_response();
+    }
+    let tmp_path = dir.join(&tmp_filename);
+    let full_path = dir.join(&filename);
+    if let Err(e) = tokio::fs::write(&tmp_path, &body).await {
+        eprintln!("[BRANDING] ERROR write logo tmp: {:?}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "No se pudo guardar el archivo de logo" })),
+        )
+            .into_response();
+    }
+    if let Err(e) = tokio::fs::rename(&tmp_path, &full_path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        eprintln!("[BRANDING] ERROR rename logo: {:?}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "No se pudo finalizar el guardado del logo" })),
+        )
+            .into_response();
+    }
+
+    match state.db.update_agency_logo(key, &filename).await {
+        Ok(n) if n > 0 => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "logo_path": filename })),
+        )
+            .into_response(),
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "No se pudo registrar el logo en base de datos" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_agency_branding_logo_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let key = headers
+        .get("x-partner-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    let acc = match state.db.get_agency_account(key).await {
+        Ok(Some(a)) if a.active => a,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let sess_tok = headers
+        .get("x-session-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim();
+    if !state.db.verify_agency_session(key, sess_tok).await.unwrap_or(false) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let safe_name = worker_inegi_engine::engine::db::sanitize_logo_filename(&acc.logo_path);
+    let Some(file_only) = std::path::Path::new(&safe_name).file_name() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if safe_name.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let full_path = std::path::Path::new("data/agency_logos").join(file_only);
+    match tokio::fs::read(&full_path).await {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn handle_despacho_portal() -> impl IntoResponse {
-    let html = r#"<!doctype html>
+    let html = r##"<!doctype html>
 <html lang="es">
 <head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Firma Mallen — Modo Despacho / Contador</title>
-<style>
-  body{font-family:system-ui,-apple-system,sans-serif;background:#0b1120;color:#e2e8f0;margin:0;padding:24px}
-  .wrap{max-width:780px;margin:0 auto}
-  .card{background:#111827;border:1px solid #1e293b;border-radius:12px;padding:20px;margin-bottom:18px}
-  h1{margin:0 0 6px;font-size:22px;color:#38bdf8}
-  p.sub{margin:0 0 16px;color:#94a3b8;font-size:14px}
-  label{display:block;font-size:12px;color:#94a3b8;margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em}
-  input{width:100%;box-sizing:border-box;padding:11px 12px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font-size:14px;margin-bottom:12px}
-  .row{display:flex;gap:10px;flex-wrap:wrap}
-  button{cursor:pointer;border:0;border-radius:8px;padding:11px 16px;font-weight:600;font-size:14px}
-  .btn-primary{background:#0284c7;color:#fff}
-  .btn-sec{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
-  .btn-green{background:#059669;color:#fff}
-  .btn-link{background:none;color:#38bdf8;padding:0;font-weight:500;font-size:13px;margin-right:12px}
-  .badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;background:#0f172a;border:1px solid #334155;margin-right:8px;margin-bottom:6px}
-  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
-  th,td{text-align:left;padding:8px;border-bottom:1px solid #1e293b}
-</style>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>FIRMA MALLEN® — Mallen Core | Consola de Operación</title>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="/js/theme-init.js?v=2026.120"></script>
+  <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.120">
+  <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.120">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #020617; }
+    .font-mono-code { font-family: 'JetBrains Mono', monospace; }
+    .badge { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; background:#0f172a; border:1px solid #334155; margin-right:8px; margin-bottom:6px; color:#e2e8f0; }
+    .btn-link { background:none; color:#34d399; padding:0; font-weight:600; font-size:13px; margin-right:12px; cursor:pointer; border:0; }
+    .btn-link:hover { text-decoration:underline; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { text-align:left; padding:10px 8px; border-bottom:1px solid #1e293b; }
+    th { color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:.05em; }
+  </style>
 </head>
-<body>
-<div class="wrap">
-  <div class="card">
-    <h1>Modo Despacho / Contador — Firma Mallen</h1>
-    <p class="sub">Genera Pre-Dictámenes preventivos en PDF (sin costo) y Expedientes ZIP 360° con co-branding de tu despacho.</p>
-    <label>Llave de Acceso del Despacho</label>
-    <div class="row">
-      <input id="key" type="password" placeholder="Ej. MALLEN-DEMO-DESPACHO-01" style="flex:1;margin-bottom:0"/>
-      <button class="btn-primary" onclick="loadAgency()">Conectar</button>
+<body class="bg-slate-950 text-slate-100 min-h-screen selection:bg-blue-600 selection:text-white">
+  <header class="sticky top-0 z-40 border-b border-slate-800/60 bg-slate-950/95 backdrop-blur">
+    <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
+      <a href="/" class="group flex items-center gap-3.5">
+        <div>
+          <span class="block text-base font-extrabold tracking-tight text-white sm:text-lg">FIRMA MALLEN®</span>
+          <span class="block text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-400">MALLEN CORE · CONSOLA B2B</span>
+        </div>
+      </a>
+      <nav class="flex items-center gap-4 text-xs font-semibold text-slate-300">
+        <a href="/" class="hover:text-white transition">Inicio</a>
+        <a href="/despachos.html" class="rounded-lg border border-slate-700 px-3 py-1.5 text-emerald-400 hover:border-emerald-400 transition">Planes y ROI</a>
+      </nav>
     </div>
-    <div id="status" style="margin-top:14px;font-size:13px;color:#94a3b8"></div>
-  </div>
+  </header>
 
-  <div class="card" id="panel" style="display:none">
-    <div id="meta" style="margin-bottom:14px"></div>
-    <label>RFC del Cliente (12 o 13 caracteres)</label>
-    <input id="rfc" placeholder="Ej. ABC123456789" maxlength="13" style="text-transform:uppercase"/>
-    <div class="row">
-      <button class="btn-sec" onclick="openPdf()">1. Pre-Dictamen PDF (Gratis)</button>
-      <button class="btn-green" onclick="downloadZip()">2. Expediente ZIP 360° (1 Crédito)</button>
+  <main class="mx-auto max-w-4xl px-4 py-10 sm:px-6 space-y-6">
+    <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+      <span class="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+        Acceso Operativo
+      </span>
+      <h1 class="mt-3 text-2xl font-extrabold tracking-tight text-white">Mallen Core — Consola de Diagnóstico</h1>
+      <p class="mt-1 text-sm text-slate-400">Genera Pre-Dictámenes preventivos en PDF (sin costo) y Expedientes ZIP 360° con co-branding y sello SHA-256.</p>
+
+      <label class="mt-5 block text-xs font-semibold uppercase tracking-wider text-slate-400">Llave de Acceso (API Key)</label>
+      <div class="mt-2 flex flex-col gap-3 sm:flex-row">
+        <input id="key" type="password" placeholder="Ej. DEMO_DESPACHO_2026" class="font-mono-code flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"/>
+        <button onclick="loadAgency()" class="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 transition cursor-pointer">Conectar</button>
+      </div>
+      <div id="status" class="mt-3 text-xs text-slate-400"></div>
     </div>
-  </div>
 
-  <div class="card" id="historyCard" style="display:none">
-    <label>Expedientes Generados (Re-descarga sin costo adicional)</label>
-    <table><thead><tr><th>RFC</th><th>Fecha</th><th>Acciones</th></tr></thead><tbody id="jobs"></tbody></table>
-  </div>
-</div>
+    <div id="panel" style="display:none" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+      <div id="meta" class="mb-4"></div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400">RFC del Cliente (12 o 13 caracteres)</label>
+      <input id="rfc" placeholder="Ej. ABC123456789" maxlength="13" style="text-transform:uppercase" class="font-mono-code mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"/>
+      <div class="mt-4 flex flex-wrap gap-3">
+        <button onclick="openPdf()" class="rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2.5 text-sm font-semibold text-slate-100 hover:border-slate-500 transition cursor-pointer">1. Pre-Dictamen PDF (Gratis)</button>
+        <button onclick="downloadZip()" class="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 transition cursor-pointer">2. Expediente ZIP 360° (1 Crédito)</button>
+      </div>
+    </div>
+
+    <div id="brandingCard" style="display:none" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wider text-emerald-400">Marca Blanca (Co-Branding)</label>
+          <p class="mt-0.5 text-xs text-slate-400">Personaliza el nombre comercial, color primario y logo PNG de tu despacho.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <img id="brandLogoPreview" alt="Logo del despacho" style="display:none" class="h-10 max-w-[140px] rounded border border-slate-700 bg-white/95 p-1 object-contain"/>
+          <button id="btnClearLogo" type="button" onclick="clearBrandLogo()" style="display:none" class="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:border-red-400 hover:text-red-300 transition cursor-pointer">Quitar logo</button>
+        </div>
+      </div>
+      <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label class="block text-xs font-semibold text-slate-300">Nombre Comercial del Despacho</label>
+          <input id="brandName" maxlength="80" placeholder="Ej. Despacho Fiscal Norte SC" class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"/>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300">Color Primario (#RRGGBB)</label>
+          <div class="mt-1.5 flex items-center gap-2">
+            <input id="brandColorPicker" type="color" value="#0b132b" oninput="document.getElementById('brandColorHex').value=this.value" class="h-9 w-12 cursor-pointer rounded border border-slate-700 bg-slate-950"/>
+            <input id="brandColorHex" maxlength="7" value="#0b132b" oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value))document.getElementById('brandColorPicker').value=this.value" class="font-mono-code flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"/>
+          </div>
+        </div>
+      </div>
+      <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex items-center gap-3">
+          <input id="brandLogoFile" type="file" accept="image/png" class="text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-emerald-400 hover:file:bg-slate-700"/>
+          <span class="text-[11px] text-slate-500">PNG máx. 512 KB</span>
+        </div>
+        <button id="btnSaveBranding" type="button" onclick="saveBranding()" class="rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-white transition cursor-pointer disabled:opacity-50">Guardar Marca Blanca</button>
+      </div>
+      <div id="brandStatus" class="mt-2.5 text-xs text-slate-400"></div>
+    </div>
+
+    <div id="historyCard" style="display:none" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+      <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400">Expedientes Generados (Re-descarga sin costo adicional)</label>
+      <div class="overflow-x-auto">
+        <table><thead><tr><th>RFC</th><th>Fecha</th><th>Acciones</th></tr></thead><tbody id="jobs"></tbody></table>
+      </div>
+    </div>
+  </main>
 <script>
 const RFC_RE = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/;
 let currentKey = sessionStorage.getItem('mallen_partner_key') || '';
+let brandLogoObjUrl = null;
+let lastValidBrand = { partner_name: 'Despacho Aliado', color_primario_hex: '#0b132b' };
 if (currentKey) { document.getElementById('key').value = currentKey; loadAgency(); }
 
 function setStatus(msg, color) {
@@ -4743,10 +5595,13 @@ async function loadAgency() {
     setStatus(d.error || 'Llave inválida', '#f87171');
     document.getElementById('panel').style.display = 'none';
     document.getElementById('historyCard').style.display = 'none';
+    document.getElementById('brandingCard').style.display = 'none';
     return;
   }
   currentKey = k;
+  window.currentSessionToken = d.session_token || '';
   sessionStorage.setItem('mallen_partner_key', k);
+  sessionStorage.setItem('mallen_session_token', window.currentSessionToken);
   const exp = new Date(d.trial_expires_at * 1000).toLocaleDateString('es-MX');
   setStatus('✓ Sesión activa', '#34d399');
 
@@ -4758,6 +5613,13 @@ async function loadAgency() {
     makeBadge('Vigencia', exp)
   );
   document.getElementById('panel').style.display = 'block';
+  document.getElementById('brandingCard').style.display = 'block';
+  lastValidBrand.partner_name = d.partner_name || 'Despacho Aliado';
+  lastValidBrand.color_primario_hex = /^#[0-9a-fA-F]{6}$/.test(d.color_primario_hex || '') ? d.color_primario_hex : '#0b132b';
+  document.getElementById('brandName').value = lastValidBrand.partner_name;
+  document.getElementById('brandColorHex').value = lastValidBrand.color_primario_hex;
+  document.getElementById('brandColorPicker').value = lastValidBrand.color_primario_hex;
+  loadBrandLogoPreview(d.logo_path);
 
   const tb = document.getElementById('jobs');
   tb.replaceChildren();
@@ -4798,7 +5660,7 @@ function getValidatedRfc() {
 async function openPdfFor(rfc) {
   setStatus('Generando Pre-Dictamen PDF...', '#38bdf8');
   const r = await fetch('/api/micro_scan/' + encodeURIComponent(rfc), {
-    headers: { 'x-partner-key': currentKey }
+    headers: { 'x-partner-key': currentKey, 'x-session-token': window.currentSessionToken || '' }
   });
   if (!r.ok) return setStatus('Error al generar Pre-Dictamen PDF', '#f87171');
   const blob = await r.blob();
@@ -4815,7 +5677,7 @@ function openPdf() {
 async function downloadZipFor(rfc) {
   setStatus('Compilando Expediente ZIP 360° para ' + rfc + '...', '#38bdf8');
   const r = await fetch('/download/zip/' + encodeURIComponent(rfc), {
-    headers: { 'x-partner-key': currentKey }
+    headers: { 'x-partner-key': currentKey, 'x-session-token': window.currentSessionToken || '' }
   });
   if (!r.ok) {
     const txt = await r.text();
@@ -4838,8 +5700,106 @@ function downloadZip() {
   const rfc = getValidatedRfc();
   if (rfc) downloadZipFor(rfc);
 }
+
+function resetBrandLogoPreview() {
+  const img = document.getElementById('brandLogoPreview');
+  const btn = document.getElementById('btnClearLogo');
+  if (brandLogoObjUrl) { URL.revokeObjectURL(brandLogoObjUrl); brandLogoObjUrl = null; }
+  img.removeAttribute('src');
+  img.style.display = 'none';
+  if (btn) btn.style.display = 'none';
+}
+
+async function loadBrandLogoPreview(logoPath) {
+  resetBrandLogoPreview();
+  if (!logoPath || !currentKey) return;
+  const img = document.getElementById('brandLogoPreview');
+  const btn = document.getElementById('btnClearLogo');
+  try {
+    const r = await fetch('/api/agency/branding/logo', { headers: { 'x-partner-key': currentKey, 'x-session-token': window.currentSessionToken || '' } });
+    if (!r.ok) return;
+    const blob = await r.blob();
+    brandLogoObjUrl = URL.createObjectURL(blob);
+    img.src = brandLogoObjUrl;
+    img.style.display = 'block';
+    if (btn) btn.style.display = 'inline-block';
+  } catch (_) { resetBrandLogoPreview(); }
+}
+
+async function clearBrandLogo() {
+  if (!currentKey) return;
+  const st = document.getElementById('brandStatus');
+  const btn = document.getElementById('btnClearLogo');
+  if (btn) btn.disabled = true;
+  st.textContent = 'Quitando logo...';
+  st.style.color = '#94a3b8';
+  try {
+    const r = await fetch('/api/agency/branding', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-partner-key': currentKey, 'x-session-token': window.currentSessionToken || '' },
+      body: JSON.stringify({
+        partner_name: lastValidBrand.partner_name,
+        color_primario_hex: lastValidBrand.color_primario_hex,
+        clear_logo: true
+      })
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo quitar el logo');
+    resetBrandLogoPreview();
+    st.textContent = '✓ Logo eliminado.';
+    st.style.color = '#34d399';
+    await loadAgency();
+  } catch (e) {
+    st.textContent = 'Error: ' + e.message;
+    st.style.color = '#f87171';
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveBranding() {
+  if (!currentKey) return;
+  const st = document.getElementById('brandStatus');
+  const btn = document.getElementById('btnSaveBranding');
+  const partner_name = document.getElementById('brandName').value.trim();
+  const color_primario_hex = document.getElementById('brandColorHex').value.trim();
+  const fileInput = document.getElementById('brandLogoFile');
+  if (btn) btn.disabled = true;
+  st.textContent = 'Guardando...';
+  st.style.color = '#94a3b8';
+  try {
+    const r = await fetch('/api/agency/branding', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-partner-key': currentKey, 'x-session-token': window.currentSessionToken || '' },
+      body: JSON.stringify({ partner_name, color_primario_hex })
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'Error guardando marca blanca');
+
+    if (fileInput.files && fileInput.files[0]) {
+      const f = fileInput.files[0];
+      if (f.size > 512 * 1024) throw new Error('El logo PNG excede 512 KB');
+      const rl = await fetch('/api/agency/branding/logo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/png', 'x-partner-key': currentKey, 'x-session-token': window.currentSessionToken || '' },
+        body: f
+      });
+      const dl = await rl.json();
+      if (!rl.ok || !dl.ok) throw new Error(dl.error || 'Error subiendo logo PNG');
+      fileInput.value = '';
+    }
+    st.textContent = '✓ Marca blanca actualizada correctamente.';
+    st.style.color = '#34d399';
+    await loadAgency();
+  } catch (e) {
+    st.textContent = 'Error: ' + e.message;
+    st.style.color = '#f87171';
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
 </script>
 </body>
-</html>"#;
+</html>"##;
     axum::response::Html(html)
 }

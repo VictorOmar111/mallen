@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FIRMA MALLEN® — Ingeniería Legal Preventiva & Auditoría Normativa</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     html { scroll-behavior: smooth; }
@@ -60,9 +60,13 @@
       <a href="#express-check" class="hover:text-white transition">Diagnóstico Exprés</a>
       <a href="#mallen-vanta-trust-center" class="hover:text-white transition">Entregables y Activación</a>
       <a href="/normativa" id="nav-link-normativa-dedicada" class="hover:text-white transition">Directorio Normativo (39 NOMs)</a>
+      <a href="/despachos.html" class="text-emerald-400 hover:text-emerald-300 transition font-bold">Mallen Core</a>
       <a href="/radar-dof" id="nav-link-radar-dedicado" class="hover:text-white transition">Radar DOF Diario</a>
-      <a href="/dashboard.html" class="text-emerald-400 hover:text-emerald-300 transition">Panel Despachos</a>
 </nav>
+
+    <a href="/despachos.html" id="mobile-nav-mallen-core" class="md:hidden inline-flex items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition">
+      Mallen Core
+    </a>
   </div>
 </header>
 
@@ -1285,12 +1289,11 @@ window.runInstantLookup360 = async function(skipTopSync) {
         </div>
     </footer>
 
-  <script src="/js/app.js?v=2026.120" defer></script>
+  <script src="/js/app.js?v=2026.121" defer></script>
   <script src="/js/badge.js?v=2026.120" defer></script>
 
   <!-- Ventana Emergente Flotante (Popover Quantum Glass) de los 37 Vectores Evaluados (Se cierra sola cuando el puntero sale del recuadro) -->
   <div id="vectors-37-popover"
-     onmouseleave="closeVectorsPopover()"
      class="hidden fixed z-50 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 top-20 sm:w-[88vw] max-w-2xl max-h-[56vh] flex-col rounded-xl quantum-laser-console border border-emerald-500/50 shadow-2xl p-3.5 sm:p-4 font-mono-code text-xs overflow-hidden">
     <div class="flex items-center justify-between pb-3 mb-3 border-b border-white/15 shrink-0">
       <div>
@@ -1340,6 +1343,9 @@ window.runInstantLookup360 = async function(skipTopSync) {
 
   // Sincronizador central de estado SSOT en el navegador
   window.applyUnifiedSsotToAllPanels = function(rfcOrQuery, razonSocial, scianCode, scianDesc, domicilio, entidad, empCount, vempFineMxn, riskScore) {
+    var _ssotKey = String(rfcOrQuery||"")+"|"+String(empCount||0)+"|"+String(vempFineMxn||0);
+    if (window.__lastSsotKey === _ssotKey && Date.now() - (window.__lastSsotTs||0) < 1200) return;
+    window.__lastSsotKey = _ssotKey; window.__lastSsotTs = Date.now();
     if (vempFineMxn && vempFineMxn > 0) {
       window.__MALLEN_OFFICIAL_VEMP_BASE = vempFineMxn;
     }
@@ -1377,51 +1383,8 @@ window.runInstantLookup360 = async function(skipTopSync) {
   };
 
   // Interceptor bidireccional de window.fetch
-  var origFetch = window.fetch;
-  window.fetch = async function(input, init) {
-    var urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-    var response = await origFetch.apply(this, arguments);
+  // [FASE 1] Interceptor window.fetch eliminado.
 
-    try {
-      // Dirección A -> B: Cuando termina POST /api/scan (Diagnóstico OSINT Principal)
-      if (urlStr.indexOf('/api/scan') !== -1 && urlStr.indexOf('/api/micro_scan') === -1) {
-        var cloned = response.clone();
-        cloned.json().then(function(scanData) {
-          if (!scanData) return;
-          var qTax = (scanData.tax_id || '').trim().toUpperCase();
-          if (qTax) {
-            localStorage.setItem('mallen_active_rfc', qTax);
-            document.cookie = 'mallen_active_rfc=' + encodeURIComponent(qTax) + '; path=/; max-age=86400; SameSite=Lax';
-          }
-          var emp = (scanData.calibration_applied && scanData.calibration_applied.exact_employee_count)
-                    || scanData.estimated_employees || 0;
-          window.applyUnifiedSsotToAllPanels(
-            qTax,
-            scanData.razon_social || '',
-            scanData.codigo_scian || '',
-            scanData.actividad_scian_desc || '',
-            scanData.domicilio_fiscal_o_denue || '',
-            (scanData.calibration_applied && scanData.calibration_applied.dossier && scanData.calibration_applied.dossier.entidad_jurisdiccion) || '',
-            emp,
-            scanData.total_estimated_fine_mxn || 0,
-            scanData.risk_score || 0
-          );
-
-          // Actualizar automáticamente la Ficha 360° de abajo sin causar bucle
-          var lookupInp = document.getElementById('lookup-360-input');
-          if (lookupInp && qTax) {
-            lookupInp.value = qTax;
-            if (window.runInstantLookup360 && !window.__SKIP_NEXT_360_TRIGGER) {
-              window.__SKIP_NEXT_SCAN_TRIGGER = true;
-              window.runInstantLookup360(true);
-            }
-          }
-        }).catch(function() {});
-      }
-    } catch (_) {}
-
-    return response;
-  };
 
   // Redefinir runInstantLookup360 con requestId incremental y escape HTML seguro
   var prevLookupFn = window.runInstantLookup360;
@@ -1442,7 +1405,7 @@ window.runInstantLookup360 = async function(skipTopSync) {
     box.innerHTML = '<div class="col-span-3 text-blue-400 py-2">Verificando registros públicos y sincronizando expediente 360°...</div>';
 
     try {
-      var res = await origFetch('/api/lookup?q=' + encodeURIComponent(qVal));
+      var res = await window.fetch('/api/lookup?q=' + encodeURIComponent(qVal));
       var d = await res.json();
       if (reqSeq !== window.__MALLEN_SYNC_SEQ) return;
       var esc = window.escHtml;
@@ -1495,16 +1458,7 @@ window.runInstantLookup360 = async function(skipTopSync) {
       );
 
       // Si el usuario inició la búsqueda desde la Ficha 360° (abajo), disparar también el botón del Diagnóstico Principal arriba
-      if (!skipTopScanTrigger && !window.__SKIP_NEXT_SCAN_TRIGGER) {
-        var scanBtn = findMainScanButton();
-        if (scanBtn) {
-          window.__SKIP_NEXT_360_TRIGGER = true;
-          setTimeout(function() {
-            scanBtn.click();
-            setTimeout(function() { window.__SKIP_NEXT_360_TRIGGER = false; }, 800);
-          }, 60);
-        }
-      }
+      // [FASE 1] Re-disparo cruzado eliminado.
       window.__SKIP_NEXT_SCAN_TRIGGER = false;
     } catch (e) {
       box.innerHTML = '<div class="col-span-3 text-red-400">No fue posible completar la consulta en este momento.</div>';

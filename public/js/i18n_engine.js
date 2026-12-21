@@ -1093,7 +1093,7 @@
             document.getElementById("eu-preview-title").textContent = "DIAGNÓSTICO PRELIMINAR GENERADO • " + taxVal + " (" + domVal + ")";
             document.getElementById("eu-preview-price").textContent = "Expediente Completo: " + data.kitPrice;
             document.getElementById("eu-sim-fine").textContent = data.simulatedFine;
-            document.getElementById("eu-preview-body").textContent = "Evaluación determinística sobre los 37 vectores de cumplimiento de " + data.name + " (" + data.langName + "). Los 7 contratos y protocolos listos para firma se encuentran listos para descarga inmediata con sello criptográfico SHA-256."";
+            document.getElementById("eu-preview-body").textContent = "Evaluación determinística sobre los 37 vectores de cumplimiento de " + data.name + " (" + data.langName + "). Los 7 contratos y protocolos listos para firma se encuentran listos para descarga inmediata con sello criptográfico SHA-256.";
             document.getElementById("eu-fine-note").textContent = data.fineNote;
         };
     }

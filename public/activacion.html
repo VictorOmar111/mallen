@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FIRMA MALLEN® — Activación de Acceso | Mallen Core</title>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="/js/theme-init.js?v=2026.120"></script>
+  <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.120">
+  <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.120">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #020617; }
+    .font-mono-code { font-family: 'JetBrains Mono', monospace; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen selection:bg-blue-600 selection:text-white">
+
+  <header class="sticky top-0 z-40 border-b border-slate-800/60 bg-slate-950/95 backdrop-blur">
+    <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
+      <a href="/" class="group flex items-center gap-3.5">
+        <div>
+          <span class="block text-base font-extrabold tracking-tight text-white sm:text-lg">FIRMA MALLEN®</span>
+          <span class="block text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-400">MALLEN CORE · ACTIVACIÓN</span>
+        </div>
+      </a>
+      <a href="/despacho" class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-emerald-400 hover:border-emerald-400 transition">
+        Ir a Consola Core
+      </a>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-2xl px-4 py-14 sm:px-6">
+    <div class="rounded-2xl border border-emerald-500/40 bg-slate-900/80 p-8">
+      <div class="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+        Pago Confirmado
+      </div>
+      <h1 class="mt-4 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+        Bienvenido a Mallen Core
+      </h1>
+      <p class="mt-2 text-sm text-slate-300">
+        Tu transacción fue procesada correctamente a través de Stripe. Tu cuenta corporativa y créditos quedan listos para activación.
+      </p>
+
+      <div class="mt-6 rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-2 text-xs">
+        <div class="flex justify-between gap-2">
+          <span class="text-slate-400">Referencia de pago:</span>
+          <span id="refSession" class="font-mono-code text-emerald-400 break-all">Confirmada</span>
+        </div>
+        <div class="flex justify-between gap-2">
+          <span class="text-slate-400">Estado del licenciamiento:</span>
+          <span id="licStatus" class="font-semibold text-amber-400">Aprovisionando llave...</span>
+        </div>
+        <div id="retryBox" class="hidden pt-2 flex items-center justify-between gap-2 text-xs text-slate-400">
+          <span>La confirmación está tardando un poco más de lo normal.</span>
+          <button onclick="reintentarActivacion()" class="rounded-lg border border-slate-700 px-3 py-1.5 font-semibold text-white hover:border-emerald-400 cursor-pointer">Reintentar</button>
+        </div>
+        <div id="keyBox" class="hidden pt-3 mt-2 border-t border-slate-800">
+          <span class="block text-slate-400 mb-1">Tu Llave de Acceso (API Key):</span>
+          <div class="flex items-center gap-2">
+            <code id="apiKeyVal" class="font-mono-code flex-1 rounded-lg bg-slate-900 border border-emerald-500/40 px-3 py-2 text-sm font-bold text-emerald-400 break-all"></code>
+            <button id="btnCopy" onclick="copiarLlave()" class="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-white hover:border-emerald-400 cursor-pointer">Copiar</button>
+          </div>
+          <p id="creditsInfo" class="mt-2 text-xs text-slate-300"></p>
+        </div>
+      </div>
+
+      <div class="mt-6 space-y-3 text-sm text-slate-300">
+        <p class="font-semibold text-white">Siguientes pasos para activar tu acceso:</p>
+        <ol class="list-decimal list-inside space-y-2 text-xs text-slate-300">
+          <li>Recibirás tu <strong>Llave de Acceso (API Key)</strong> y confirmación de co-branding en el correo registrado en Stripe.</li>
+          <li>Ingresa a la <strong>Consola Core</strong> y pega tu llave para comenzar a emitir Pre-Dictámenes PDF y Expedientes ZIP 360°.</li>
+          <li>Si deseas configurar de inmediato el nombre y color de tu firma en los PDFs, envíanos tu referencia por correo.</li>
+        </ol>
+      </div>
+
+      <div class="mt-8 flex flex-wrap gap-3">
+        <a href="/despacho" class="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 transition">
+          Entrar a Consola Core
+        </a>
+        <a id="mailBtn" href="mailto:contacto@mallen.lat?subject=Activaci%C3%B3n%20Mallen%20Core" class="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:border-slate-500 hover:text-white transition">
+          Solicitar Co-Branding por Correo
+        </a>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const sid = params.get("session_id") || params.get("ref") || "";
+    if (sid) {
+      document.getElementById("refSession").textContent = sid;
+      document.getElementById("mailBtn").href =
+        "mailto:contacto@mallen.lat?subject=" +
+        encodeURIComponent("Activación Mallen Core - " + sid) +
+        "&body=" +
+        encodeURIComponent("Hola, acabo de completar mi pago (Ref: " + sid + "). Nombre de mi despacho para co-branding: ");
+    }
+
+    async function copiarLlave() {
+      const k = document.getElementById("apiKeyVal").textContent;
+      const btn = document.getElementById("btnCopy");
+      if (!k) return;
+      try {
+        await navigator.clipboard.writeText(k);
+        btn.textContent = "¡Copiada!";
+        setTimeout(() => { btn.textContent = "Copiar"; }, 2000);
+      } catch (_) {
+        btn.textContent = "Selecciona y copia";
+      }
+    }
+
+    function reintentarActivacion() {
+      document.getElementById("retryBox").classList.add("hidden");
+      document.getElementById("licStatus").textContent = "Verificando nuevamente...";
+      pollActivation(0);
+    }
+
+    async function pollActivation(attempts = 0) {
+      if (!sid) return;
+      if (attempts >= 10) {
+        document.getElementById("licStatus").textContent = "Pendiente de confirmación";
+        document.getElementById("retryBox").classList.remove("hidden");
+        return;
+      }
+      try {
+        const r = await fetch("/api/agency/activation?session_id=" + encodeURIComponent(sid));
+        const d = await r.json();
+        if (d.ready && d.api_key) {
+          document.getElementById("licStatus").textContent = "Activo";
+          document.getElementById("licStatus").className = "font-semibold text-emerald-400";
+          document.getElementById("apiKeyVal").textContent = d.api_key;
+          document.getElementById("creditsInfo").textContent = "Créditos acreditados: " + d.credits + " · Llave guardada para acceso directo.";
+          document.getElementById("keyBox").classList.remove("hidden");
+          document.getElementById("retryBox").classList.add("hidden");
+          sessionStorage.setItem("mallen_partner_key", d.api_key);
+          return;
+        }
+      } catch (_) {}
+      setTimeout(() => pollActivation(attempts + 1), 2000);
+    }
+    if (sid) pollActivation();
+  </script>
+</body>
+</html>

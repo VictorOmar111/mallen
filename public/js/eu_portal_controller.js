@@ -495,32 +495,114 @@
         }
     }
 
-    window.runEuRegionalSimulation = function () {
+    window.runEuRegionalSimulation = async function () {
+        const escHtml = function (v) {
+            return String(v == null ? "" : v)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        };
+
         const countryKey = detectCountryCode();
         const cfg = EU_CONFIG[countryKey] || EU_CONFIG.de;
         const taxVal = (document.getElementById("eu-tax-input")?.value || "").trim() || (countryKey.toUpperCase() + "-8849201");
-        const empVal = Math.max(1, parseInt(document.getElementById("eu-emp-input")?.value || "45", 10));
+        const domainVal = (document.getElementById("eu-domain-input")?.value || "").trim();
+        const empVal = Math.max(1, parseInt(document.getElementById("eu-emp-input")?.value || "15", 10));
+        const defaultLoc = countryKey === "at" ? "de-AT" : (countryKey === "ch" ? "de-CH" : "de-DE");
+        const localeVal = (document.getElementById("eu-dialect-select")?.value || "").trim() || defaultLoc;
         const box = document.getElementById("eu-simulation-result-box");
         if (!box) return;
 
+        // Motor en vivo para Alemania (DE) conectado a POST /api/scan
+        if (countryKey === "de" || countryKey === "at" || countryKey === "ch") {
+            const jurCode = countryKey.toUpperCase();
+            const countryLabel = countryKey === "at" ? "ÖSTERREICH" : (countryKey === "ch" ? "SCHWEIZ / SUISSE / SVIZZERA" : "DEUTSCHLAND");
+            box.classList.remove("hidden");
+            box.innerHTML = '<div class="text-xs font-mono-data text-sky-400 py-4">Prüfe deutsche Rechtsvektoren (§ 5 DDG, DSGVO, TDDDG, ArbSchG)...</div>';
+
+            const ctrl = new AbortController();
+            const timer = setTimeout(function () { ctrl.abort(); }, 10000);
+            try {
+                const resp = await fetch("/api/scan", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        jurisdiction: jurCode,
+                        locale: localeVal,
+                        tax_id: taxVal,
+                        domain: domainVal || null,
+                        calibration: { exact_employee_count: empVal }
+                    }),
+                    signal: ctrl.signal
+                });
+                if (!resp.ok) throw new Error("HTTP " + resp.status);
+                const data = await resp.json();
+                window.MallenState = { jurisdiction: jurCode, lastScan: data, updatedAt: Date.now() };
+
+                const totalRaw = Number(data.total_estimated_fine_chf ?? data.total_estimated_fine_eur ?? 0);
+                const totalFmt = totalRaw.toLocaleString(fmtLoc, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                const findings = Array.isArray(data.findings) ? data.findings : [];
+                const findingsHtml = findings.map(function (f) {
+                    const fAmt = Number(f.estimated_fine_chf ?? f.estimated_fine_eur ?? 0).toLocaleString(fmtLoc, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    return '<div class="p-3 rounded-lg border border-slate-800 bg-slate-950/70 flex flex-wrap items-center justify-between gap-2 text-xs">' +
+                        '<div>' +
+                            '<span class="font-mono-data font-bold text-amber-400">' + escHtml(f.code) + '</span> ' +
+                            '<strong class="text-white">' + escHtml(f.title) + '</strong>' +
+                            '<div class="text-[11px] text-slate-400 mt-0.5">' + escHtml(f.legal_basis) + ' • ' + escHtml(f.agency) + '</div>' +
+                        '</div>' +
+                        '<span class="font-mono-data font-bold text-slate-100">' + fAmt + ' ' + (currCode === 'CHF' ? 'CHF' : '€') + '</span>' +
+                    '</div>';
+                }).join("");
+
+                box.innerHTML =
+                    '<div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">' +
+                        '<div>' +
+                            '<span class="text-xs font-mono-data text-emerald-400 block">SHA-256 SSOT SEAL • ' + countryLabel + ' (LIVE OSINT)</span>' +
+                            '<h3 class="text-lg font-extrabold text-white mt-0.5">' + escHtml(data.tax_id || taxVal) + ' (' + escHtml(data.estimated_employees || empVal) + ' Mitarbeitende • Risiko-Score ' + escHtml(data.risk_score || 0) + '/100)</h3>' +
+                            '<div class="text-[10px] font-mono-data text-slate-400 mt-1 break-all">Hash: ' + escHtml(data.audit_sha256_hash || "") + '</div>' +
+                        '</div>' +
+                        '<div class="text-right">' +
+                            '<span class="text-xs text-slate-400 block">Geschätztes Bußgeld-Risiko (' + findings.length + ' Befunde):</span>' +
+                            '<span class="text-xl font-extrabold font-mono-data text-amber-400">' + totalFmt + ' ' + escHtml(currCode) + '</span>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="space-y-2 py-3">' + findingsHtml + '</div>' +
+                    '<div class="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800">' +
+                        '<div class="text-xs text-slate-300">7 Rechtsinstrumente (.PDF &amp; Word-.HTML) + 10 SHA-256 Zertifikate bereit zur Kompilierung (' + escHtml(currCode) + ').</div>' +
+                        '<div class="flex flex-wrap gap-3">' +
+                            '<a href="/api/micro_scan/' + encodeURIComponent(data.tax_id || taxVal) + '?jurisdiction=' + encodeURIComponent(jurCode) + '&amp;emp=' + encodeURIComponent(data.estimated_employees || empVal) + (domainVal ? '&amp;domain=' + encodeURIComponent(domainVal) : '') + '" target="_blank" class="mallen-btn-secondary px-4 py-2 text-xs">Vorab-Gutachten (PDF)</a>' +
+                            '<a href="/checkout?ref=' + encodeURIComponent(data.tax_id || taxVal) + '&amp;jurisdiction=' + encodeURIComponent(jurCode) + '" class="mallen-btn-primary px-5 py-2 text-xs">360°-Paket aktivieren (' + escHtml(currCode) + ')</a>' +
+                        '</div>' +
+                    '</div>';
+            } catch (err) {
+                box.innerHTML = '<div class="text-xs text-red-400 py-3">Fehler bei der Live-Prüfung: ' + escHtml(err && err.message ? err.message : "Zeitüberschreitung") + '</div>';
+            } finally {
+                clearTimeout(timer);
+            }
+            return;
+        }
+
+        // Fallback temporal para AT / CH / Benelux hasta activar sus motores Rust
         const exposure = (18500 + empVal * 1420).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         box.classList.remove("hidden");
         box.innerHTML =
             '<div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">' +
                 '<div>' +
-                    '<span class="text-xs font-mono-data text-emerald-400 block">SHA-256 SSOT SEAL • ' + cfg.countryName.toUpperCase() + '</span>' +
-                    '<h3 class="text-lg font-extrabold text-white mt-0.5">' + taxVal + ' (' + empVal + ' Mitarbeitende / Collaborateurs)</h3>' +
+                    '<span class="text-xs font-mono-data text-emerald-400 block">SHA-256 SSOT SEAL • ' + escHtml(cfg.countryName.toUpperCase()) + '</span>' +
+                    '<h3 class="text-lg font-extrabold text-white mt-0.5">' + escHtml(taxVal) + ' (' + escHtml(empVal) + ' Mitarbeitende / Collaborateurs)</h3>' +
                 '</div>' +
                 '<div class="text-right">' +
                     '<span class="text-xs text-slate-400 block">Geschätztes Bußgeld-Exponat (37 Vektoren):</span>' +
-                    '<span class="text-xl font-extrabold font-mono-data text-amber-400">' + exposure + ' (' + cfg.currency.split(" ")[1] + ')</span>' +
+                    '<span class="text-xl font-extrabold font-mono-data text-amber-400">' + exposure + ' (' + escHtml(cfg.currency.split(" ")[1] || "EUR") + ')</span>' +
                 '</div>' +
             '</div>' +
             '<div class="flex flex-wrap items-center justify-between gap-4 pt-2">' +
-                '<div class="text-xs text-slate-300">7 Rechtsinstrumente (.PDF &amp; Word-.HTML) + 10 SHA-256 Zertifikate bereit zur Kompilierung (' + cfg.currency + ').</div>' +
+                '<div class="text-xs text-slate-300">7 Rechtsinstrumente (.PDF &amp; Word-.HTML) + 10 SHA-256 Zertifikate bereit zur Kompilierung (' + escHtml(cfg.currency) + ').</div>' +
                 '<div class="flex flex-wrap gap-3">' +
                     '<a href="/api/micro_scan/' + encodeURIComponent(taxVal) + '" target="_blank" class="mallen-btn-secondary px-4 py-2 text-xs">Vorab-Gutachten (PDF)</a>' +
-                    '<a href="/checkout?ref=' + encodeURIComponent(taxVal) + '" class="mallen-btn-primary px-5 py-2 text-xs">360°-Paket aktivieren (' + cfg.currency + ')</a>' +
+                    '<a href="/checkout?ref=' + encodeURIComponent(taxVal) + '" class="mallen-btn-primary px-5 py-2 text-xs">360°-Paket aktivieren (' + escHtml(cfg.currency) + ')</a>' +
                 '</div>' +
             '</div>';
     };
@@ -648,4 +730,61 @@
     } else {
         initEuInteractiveSandbox();
     }
+})();
+
+
+// --- Post-Pago DACH (?paid=1&ref=...&jurisdiction=...&session_id=...) ---
+(function () {
+  function mountPaidBanner() {
+    try {
+      var params = new URLSearchParams(window.location.search);
+      if (params.get("paid") !== "1") return;
+      var ref = (params.get("ref") || "").trim();
+      var sid = (params.get("session_id") || "").trim();
+      if (!ref || !sid || document.getElementById("mallenDachPaidBanner")) return;
+
+      var qJur = (params.get("jurisdiction") || "").trim().toUpperCase();
+      var path = (window.location.pathname || "").toLowerCase();
+      var jur = (qJur === "DE" || qJur === "AT" || qJur === "CH")
+        ? qJur
+        : (path.indexOf("/region/at") !== -1 ? "AT" : (path.indexOf("/region/ch") !== -1 ? "CH" : "DE"));
+      var dlUrl = "/api/dach/kit/" + encodeURIComponent(ref) +
+        "?jurisdiction=" + encodeURIComponent(jur) +
+        "&session_id=" + encodeURIComponent(sid);
+
+      var banner = document.createElement("div");
+      banner.id = "mallenDachPaidBanner";
+      banner.style.cssText = "max-width:860px;margin:20px auto;padding:18px 22px;background:#064e3b;color:#ecfdf5;border:1px solid #10b981;border-radius:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;font-family:sans-serif;";
+
+      var infoWrap = document.createElement("div");
+      var title = document.createElement("strong");
+      title.style.fontSize = "15px";
+      title.textContent = "✓ Zahlung bestätigt (" + jur + ")";
+
+      var sub = document.createElement("div");
+      sub.style.cssText = "font-size:13px;opacity:0.9;margin-top:4px;";
+      sub.textContent = "Ihr 360° Compliance-Paket (PDF + Rechtsinstrumente + Merkle-Siegel) für " + ref + " ist bereit.";
+
+      infoWrap.appendChild(title);
+      infoWrap.appendChild(sub);
+
+      var btn = document.createElement("a");
+      btn.href = dlUrl;
+      btn.style.cssText = "background:#10b981;color:#022c22;font-weight:700;padding:10px 18px;border-radius:6px;text-decoration:none;font-size:13px;";
+      btn.textContent = "360° ZIP herunterladen";
+
+      banner.appendChild(infoWrap);
+      banner.appendChild(btn);
+
+      if (document.body) {
+        document.body.insertBefore(banner, document.body.firstChild);
+      }
+    } catch (e) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountPaidBanner);
+  } else {
+    mountPaidBanner();
+  }
 })();

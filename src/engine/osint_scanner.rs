@@ -25,6 +25,36 @@ static RE_PHONE_OSINT: Lazy<Regex> = Lazy::new(|| {
 });
 
 /// Regex para detectar números de registro de Contratos de Adhesión ante PROFECO (RRPAC)
+static RE_LINK_IMPRESSUM: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)<a[^>]+href\s*=\s*["'][^"']*impressum[^"']*["']|<a[^>]*>[^<]{0,40}impressum[^<]{0,20}</a>"#).expect("Regex Impressum inválida")
+});
+static RE_LINK_DATENSCHUTZ: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)<a[^>]+href\s*=\s*["'][^"']*(datenschutz|privacy)[^"']*["']|<a[^>]*>[^<]{0,40}datenschutz[^<]{0,20}</a>"#).expect("Regex Datenschutz inválida")
+});
+static RE_CMP_SCRIPT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)<script[^>]+(cookiebot|usercentrics|borlabs|onetrust|complianz|didomi|consentmanager|cookieyes|tarteaucitron)"#).expect("Regex CMP inválida")
+});
+static RE_ECOMMERCE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)(warenkorb|add-to-cart|checkout|kasse|woocommerce|shopify|shopware|magento|prestashop)"#).expect("Regex E-Commerce inválida")
+});
+static RE_LINK_AGB: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)<a[^>]+href\s*=\s*["'][^"']*(agb|terms|bedingungen)[^"']*["']|<a[^>]*>[^<]{0,30}agb[^<]{0,20}</a>"#).expect("Regex AGB inválida")
+});
+static RE_LINK_WIDERRUF: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)<a[^>]+href\s*=\s*["'][^"']*widerruf[^"']*["']|<a[^>]*>[^<]{0,35}widerruf[^<]{0,20}</a>"#).expect("Regex Widerruf inválida")
+});
+static RE_US_THIRD_PARTY: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)(youtube\.com/embed/|google\.com/recaptcha|js\.hs-scripts\.com|connect\.facebook\.net|doubleclick\.net)"#).expect("Regex US Third-Party inválida")
+});
+
+static RE_GOOGLE_FONTS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)(?:href|src)\s*=\s*["']https?://fonts\.(googleapis|gstatic)\.com/|url\(\s*["']?https?://fonts\.(googleapis|gstatic)\.com/"#).expect("Regex Google Fonts inválida")
+});
+
+static RE_TRACKER_SCRIPT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)(googletagmanager\.com|google-analytics\.com|gtag\s*\(|fbq\s*\(|connect\.facebook\.net|static\.hotjar\.com|matomo\.js)"#).expect("Regex Tracker inválida")
+});
+
 static RE_PROFECO_RRPAC: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(registro\s+(p[uú]blico\s+de\s+)?contratos?\s+de\s+adhesi[oó]n|rrpac|profeco\s*[:#-]?\s*\d{2,6}[-/]\d{4})").expect("Regex RRPAC inválida")
 });
@@ -42,6 +72,32 @@ pub struct OsintResult {
     pub tech_stack: Option<String>,
     pub footprint_score: u32,
     pub http_status: u16,
+    #[serde(default)]
+    pub has_impressum: bool,
+    #[serde(default)]
+    pub has_cookie_banner: bool,
+    #[serde(default)]
+    pub has_trackers: bool,
+    #[serde(default)]
+    pub has_external_google_fonts: bool,
+    #[serde(default)]
+    pub has_hsts: bool,
+    #[serde(default)]
+    pub has_csp: bool,
+    #[serde(default)]
+    pub impressum_reachable: bool,
+    #[serde(default)]
+    pub is_ecommerce: bool,
+    #[serde(default)]
+    pub has_agb: bool,
+    #[serde(default)]
+    pub has_widerruf: bool,
+    #[serde(default)]
+    pub has_us_third_party: bool,
+    #[serde(default)]
+    pub has_x_frame_options: bool,
+    #[serde(default)]
+    pub has_referrer_policy: bool,
 }
 
 /// Función original 100% retrocompatible con todos tus módulos existentes.
@@ -84,6 +140,30 @@ pub async fn run_osint_scan(
 
     if let Some(response) = response_opt {
         result.http_status = response.status().as_u16();
+        result.has_hsts = response
+            .headers()
+            .get("strict-transport-security")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        result.has_csp = response
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        result.has_x_frame_options = response
+            .headers()
+            .get("x-frame-options")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        result.has_referrer_policy = response
+            .headers()
+            .get("referrer-policy")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
         if response.status().is_success() {
             result.footprint_score += 30;
             if let Ok(body) = response.text().await {
@@ -103,6 +183,7 @@ pub async fn run_osint_scan(
                     || body_lower.contains("aviso de privacidad")
                     || body_lower.contains("politica de privacidad")
                     || body_lower.contains("privacy")
+                    || RE_LINK_DATENSCHUTZ.is_match(&body)
                 {
                     result.has_privacy_policy = true;
                     result.footprint_score += 35;
@@ -114,6 +195,31 @@ pub async fn run_osint_scan(
                         || body_lower.contains("type='email'"))
                 {
                     result.has_form_inputs = true;
+                }
+
+                if RE_LINK_IMPRESSUM.is_match(&body) {
+                    result.has_impressum = true;
+                }
+                if RE_CMP_SCRIPT.is_match(&body) {
+                    result.has_cookie_banner = true;
+                }
+                if RE_TRACKER_SCRIPT.is_match(&body) {
+                    result.has_trackers = true;
+                }
+                if RE_GOOGLE_FONTS.is_match(&body) {
+                    result.has_external_google_fonts = true;
+                }
+                if RE_ECOMMERCE.is_match(&body) {
+                    result.is_ecommerce = true;
+                }
+                if RE_LINK_AGB.is_match(&body) {
+                    result.has_agb = true;
+                }
+                if RE_LINK_WIDERRUF.is_match(&body) {
+                    result.has_widerruf = true;
+                }
+                if RE_US_THIRD_PARTY.is_match(&body) {
+                    result.has_us_third_party = true;
                 }
 
                 if let Some(mat) = RE_EMAIL_OSINT.find(&body) {
@@ -137,6 +243,20 @@ pub async fn run_osint_scan(
         }
     } else {
         result.contact_form_url = Some(format!("{}/", base_url));
+    }
+
+    if result.has_impressum {
+        let imp_url = format!("{}/impressum", base_url.trim_end_matches('/'));
+        if let Ok(resp) = client
+            .get(&imp_url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                result.impressum_reachable = true;
+            }
+        }
     }
 
     result

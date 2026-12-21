@@ -13,7 +13,7 @@ pub struct EvaluatedVector {
     pub hallazgo_especifico: String,
 }
 
-const UMA_2026: f64 = 113.14;
+const UMA_2026: f64 = 117.31;
 
 /// Clasifica automáticamente la Clase y Prima Media de Riesgo de Trabajo IMSS (Art. 73 LSS y Art. 196 RACERF) según el giro SCIAN
 pub fn classify_imss_risk_by_scian(scian: &str) -> (&'static str, &'static str, &'static str) {

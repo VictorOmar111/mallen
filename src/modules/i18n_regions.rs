@@ -76,7 +76,7 @@ pub const JURISDICTIONS: &[CountryJurisdictionProfile] = &[
                 scan_btn_label: "Ejecutar Auditoría Pericial",
                 micro_btn_label: "Descargar Pre-Dictamen PDF",
                 kit_cta_label: "Descargar Expediente Completo y 7 Contratos ($5,940.00 MXN)",
-                fine_unit_explanation: "Cálculo determinístico basado en UMA 2026 ($113.14 MXN) conforme al Art. 992 LFT y Art. 75 CFF.",
+                fine_unit_explanation: "Cálculo determinístico basado en UMA 2026 ($117.31 MXN) conforme al Art. 992 LFT y Art. 75 CFF.",
             },
         ],
     },

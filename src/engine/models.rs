@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Valor oficial diario de la UMA en MXN (Ejercicio Fiscal 2026 INEGI)
-pub const DEFAULT_UMA_VALUE_MXN: f64 = 113.14;
+pub const DEFAULT_UMA_VALUE_MXN: f64 = 117.31;
 
 /// Estructura histórica base para compatibilidad total con los módulos existentes.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -124,6 +124,10 @@ pub struct ScanRequest {
     #[serde(default)]
     pub calibration: CalibrationAnswers,
     pub partner_id: Option<String>,
+    #[serde(default)]
+    pub jurisdiction: Option<String>,
+    #[serde(default)]
+    pub locale: Option<String>,
 }
 
 /// Cuestionario de Certeza Pericial (12 bloques de riesgo + Ficha `LegalDossierInput` embebida con `#[serde(default)]`).

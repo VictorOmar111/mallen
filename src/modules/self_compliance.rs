@@ -7,7 +7,7 @@ pub fn render_mallen_privacy_notice() -> Html<String> {
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Aviso de Privacidad Integral — FIRMA MALLEN® (mallen.lat)</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <style>body { font-family: 'Inter', sans-serif; } .font-mono-code { font-family: 'JetBrains Mono', monospace; }</style>
 <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.128">
@@ -65,7 +65,7 @@ pub fn render_mallen_terms() -> Html<String> {
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Términos y Condiciones de Uso y Alcance Pericial — FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <style>body { font-family: 'Inter', sans-serif; } .font-mono-code { font-family: 'JetBrains Mono', monospace; }</style>
 <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.128">
@@ -117,7 +117,7 @@ pub fn render_mallen_arco_portal() -> Html<String> {
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ventanilla Digital de Derechos ARCO y Purga de Caché — FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <style>body { font-family: 'Inter', sans-serif; } .font-mono-code { font-family: 'JetBrains Mono', monospace; }</style>
 <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.128">

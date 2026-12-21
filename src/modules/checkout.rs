@@ -62,7 +62,7 @@ pub async fn handle_verify(Path(id): Path<String>) -> impl IntoResponse {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cédula de Verificación Oficial | FIRMA MALLEN®</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/css/tailwind-local.css?v=2026.121">
     <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.119">
     <script src="/js/quantum-lights.js?v=2026.119" defer></script>
 <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.119">

@@ -936,11 +936,11 @@ pub fn render_vector_qr_seal_typst(url_or_hash: &str) -> String {
 
 /// Motor de Vigilancia Regulatoria Continua (Recalibración Anual de UMA — MRR SaaS):
 /// Toma un `snapshot_uuid` congelado y proyecta cómo cambia el Vector de Exposición Patrimonial
-/// ante una actualización oficial del valor diario de la UMA (ej. de $113.14 MXN a $118.80 MXN).
+/// ante una actualización oficial del valor diario de la UMA (ej. de $117.31 MXN a $118.80 MXN).
 pub fn simulate_uma_regulatory_recalibration(snapshot_uuid_or_tax: &str, new_uma_mxn: f64) -> Result<(u64, u64, String), &'static str> {
     let master = require_strict_snapshot_or_reject(snapshot_uuid_or_tax)?;
     let (_, base_cents) = compute_vectors_37_sha256_fingerprint(&master);
-    let base_uma = 113.14_f64;
+    let base_uma = 117.31_f64;
     let ratio = (new_uma_mxn.max(base_uma)) / base_uma;
     let recalibrated_cents = ((base_cents as f64) * ratio).round() as u64;
     let alert_msg = format!(
@@ -2434,6 +2434,7 @@ fn build_report_typst_markup_full(
 
     let out = TYPST_TEMPLATE
         .replace("{{PARTNER_HEADER}}", &partner_header)
+        .replace("{{PARTNER_COLOR_HEX}}", "#0f172a")
         .replace("{{FECHA_EMISION}}", &fecha_hoy)
         .replace("{{SCAN_DATE}}", &fecha_hoy)
         .replace("{{EMPRESA_NOMBRE}}", &nombre_clean)
@@ -2940,7 +2941,7 @@ pub fn compute_canonical_rfc8785_signature(
     audit_hash: &str,
 ) -> String {
     let canonical_payload = format!(
-        "{{\"audit_sha256\":\"{}\",\"emp_count\":{},\"issuer\":\"FIRMA_W16_MALLEN_NSF_IIA_NODE\",\"razon_social\":\"{}\",\"ruleset\":\"MX-STPS-SAT-2026.4\",\"scian\":\"{}\",\"tax_id\":\"{}\",\"total_cents\":{},\"uma_2026\":113.14}}",
+        "{{\"audit_sha256\":\"{}\",\"emp_count\":{},\"issuer\":\"FIRMA_W16_MALLEN_NSF_IIA_NODE\",\"razon_social\":\"{}\",\"ruleset\":\"MX-STPS-SAT-2026.4\",\"scian\":\"{}\",\"tax_id\":\"{}\",\"total_cents\":{},\"uma_2026\":117.31}}",
         audit_hash.trim(),
         emp_count,
         razon_social.trim().replace('"', "\\\""),
@@ -2992,7 +2993,7 @@ pub fn record_forensic_dom_evidence(
         headers_json: raw_headers.chars().take(1024).collect(),
         dom_excerpt_hash_sha256: dom_hash.clone(),
         ruleset_version: "MX-STPS-SAT-2026.4-IIA".to_string(),
-        uma_applied_mxn: 113.14,
+        uma_applied_mxn: 117.31,
         captured_at_utc: now_utc.clone(),
     };
 

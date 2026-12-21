@@ -35,6 +35,16 @@ pub async fn create_checkout_session(
     create_checkout_session_with_meta(client, prospect_id, amount_mxn, None, None).await
 }
 
+pub async fn create_checkout_session_for_plan(
+    client: &Client,
+    prospect_id: &str,
+    amount_mxn: u32,
+    plan_id: &str,
+    sales_rep: Option<&str>,
+) -> Result<CheckoutSession, String> {
+    create_checkout_session_internal(client, prospect_id, amount_mxn, None, None, None, Some(plan_id), sales_rep).await
+}
+
 pub async fn create_checkout_session_with_meta(
     client: &Client,
     prospect_id: &str,
@@ -53,6 +63,19 @@ pub async fn create_checkout_session_with_coupon(
     snapshot_hash: Option<&str>,
     coupon_code: Option<&str>,
 ) -> Result<CheckoutSession, String> {
+    create_checkout_session_internal(client, prospect_id, amount_mxn, emp_count, snapshot_hash, coupon_code, None, None).await
+}
+
+async fn create_checkout_session_internal(
+    client: &Client,
+    prospect_id: &str,
+    amount_mxn: u32,
+    emp_count: Option<u32>,
+    snapshot_hash: Option<&str>,
+    coupon_code: Option<&str>,
+    plan_id: Option<&str>,
+    sales_rep: Option<&str>,
+) -> Result<CheckoutSession, String> {
     let secret_key = std::env::var("STRIPE_SECRET_KEY").unwrap_or_default();
     let base_url = std::env::var("MALLEN_BASE_URL").unwrap_or_else(|_| "https://mallen.lat".to_string());
 
@@ -68,8 +91,16 @@ pub async fn create_checkout_session_with_coupon(
     let mut params = vec![
         ("mode", "payment".to_string()),
         ("locale", "es-419".to_string()),
-        ("success_url", format!("{}/dashboard.html?paid=1&ref={}", base_url, prospect_id)),
-        ("cancel_url", format!("{}/?canceled=1&ref={}", base_url, prospect_id)),
+        ("success_url", if prospect_id.starts_with("CREDITO_INDIVIDUAL") || prospect_id.starts_with("PLAN_MENSUAL") || prospect_id.starts_with("PLAN_TRIMESTRAL") || prospect_id.starts_with("DESPACHO_ANUAL") {
+            format!("{}/activacion.html?paid=1&ref={}&session_id={{CHECKOUT_SESSION_ID}}", base_url, prospect_id)
+        } else {
+            format!("{}/dashboard.html?paid=1&ref={}", base_url, prospect_id)
+        }),
+        ("cancel_url", if prospect_id.starts_with("CREDITO_INDIVIDUAL") || prospect_id.starts_with("PLAN_MENSUAL") || prospect_id.starts_with("PLAN_TRIMESTRAL") || prospect_id.starts_with("DESPACHO_ANUAL") {
+            format!("{}/despachos.html?canceled=1&ref={}", base_url, prospect_id)
+        } else {
+            format!("{}/?canceled=1&ref={}", base_url, prospect_id)
+        }),
         ("client_reference_id", prospect_id.to_string()),
         ("metadata[tax_id]", prospect_id.to_string()),
         ("payment_method_options[card][request_three_d_secure]", "any".to_string()),
@@ -82,6 +113,25 @@ pub async fn create_checkout_session_with_coupon(
         ),
         ("line_items[0][quantity]", "1".to_string()),
     ];
+    if let Some(pid) = plan_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 64 && !s.chars().any(|c| c.is_control()))
+    {
+        params.push(("metadata[plan_id]", pid.to_string()));
+        params.push(("metadata[expected_amount_mxn]", amount_mxn.max(100).to_string()));
+        if let Some(raw_rep) = sales_rep {
+            let clean_rep: String = raw_rep
+                .trim()
+                .to_ascii_uppercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .take(32)
+                .collect();
+            if clean_rep.len() >= 2 {
+                params.push(("metadata[sales_rep]", clean_rep));
+            }
+        }
+    }
     if let Some(n) = emp_count.filter(|&v| (1..=50000).contains(&v)) {
         params.push(("metadata[emp_count]", n.to_string()));
     }
@@ -129,6 +179,96 @@ pub async fn create_checkout_session_with_coupon(
 }
 
 /// Verifica en tiempo real ante la API de Stripe si la sesión fue pagada (`payment_status == "paid"`).
+pub async fn create_checkout_session_dach(
+    client: &Client,
+    prospect_id: &str,
+    jurisdiction: &str,
+    locale: &str,
+    amount_units: u32,
+    emp_count: Option<u32>,
+) -> Result<CheckoutSession, String> {
+    let secret_key = std::env::var("STRIPE_SECRET_KEY").unwrap_or_default();
+    let base_url = std::env::var("MALLEN_BASE_URL").unwrap_or_else(|_| "https://mallen.lat".to_string());
+    let jur_upper = jurisdiction.trim().to_uppercase();
+    let jur_lower = jur_upper.to_lowercase();
+    let currency = if jur_upper == "CH" { "chf" } else { "eur" };
+
+    if secret_key.trim().is_empty() || secret_key.starts_with("sk_test_mock") {
+        let mock_url = format!(
+            "{}/region/{}?session_id=cs_live_sim_{}&ref={}&jurisdiction={}",
+            base_url, jur_lower, prospect_id, prospect_id, jur_upper
+        );
+        return Ok(CheckoutSession {
+            checkout_url: mock_url,
+            session_id: format!("cs_live_sim_{}_{}", jur_lower, prospect_id),
+        });
+    }
+
+    let stripe_locale = if locale.starts_with("fr") {
+        "fr"
+    } else if locale.starts_with("it") {
+        "it"
+    } else if locale.starts_with("en") {
+        "en"
+    } else {
+        "de"
+    };
+
+    let amount_cents = (amount_units.max(10) as u64) * 100;
+    let mut params = vec![
+        ("mode", "payment".to_string()),
+        ("locale", stripe_locale.to_string()),
+        ("success_url", format!("{}/region/{}?paid=1&ref={}&jurisdiction={}&session_id={{CHECKOUT_SESSION_ID}}", base_url, jur_lower, prospect_id, jur_upper)),
+        ("cancel_url", format!("{}/region/{}?canceled=1&ref={}", base_url, jur_lower, prospect_id)),
+        ("client_reference_id", prospect_id.to_string()),
+        ("metadata[tax_id]", prospect_id.to_string()),
+        ("metadata[jurisdiction]", jur_upper.clone()),
+        ("metadata[currency]", currency.to_uppercase()),
+        ("payment_method_options[card][request_three_d_secure]", "any".to_string()),
+        ("line_items[0][price_data][currency]", currency.to_string()),
+        ("line_items[0][price_data][unit_amount]", amount_cents.to_string()),
+        (
+            "line_items[0][price_data][product_data][name]",
+            format!("360° Compliance-Paket {} ({})", jur_upper, prospect_id),
+        ),
+        ("line_items[0][quantity]", "1".to_string()),
+    ];
+    if let Some(n) = emp_count.filter(|&v| (1..=50000).contains(&v)) {
+        params.push(("metadata[emp_count]", n.to_string()));
+    }
+
+    let resp = client
+        .post("https://api.stripe.com/v1/checkout/sessions")
+        .bearer_auth(secret_key)
+        .form(&params)
+        .send()
+        .await
+        .map_err(|e| format!("Error de red con Stripe (DACH): {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Stripe API (DACH) devolvió estatus {}", resp.status()));
+    }
+
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("JSON inválido de Stripe (DACH): {}", e))?;
+
+    let checkout_url = json["url"]
+        .as_str()
+        .ok_or_else(|| "Stripe (DACH) no devolvió checkout_url".to_string())?
+        .to_string();
+    let session_id = json["id"]
+        .as_str()
+        .unwrap_or("cs_dach_unknown")
+        .to_string();
+
+    Ok(CheckoutSession {
+        checkout_url,
+        session_id,
+    })
+}
+
 pub async fn verify_payment_status(client: &Client, session_id: &str) -> bool {
     let secret_key_env = std::env::var("STRIPE_SECRET_KEY").unwrap_or_default();
     let is_mock_env = secret_key_env.trim().is_empty() || secret_key_env.starts_with("sk_test_mock");

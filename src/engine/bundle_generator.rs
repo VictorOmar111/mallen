@@ -484,8 +484,22 @@ pub fn build_zip_buffer_from_dir(
     let buffer = Cursor::new(Vec::with_capacity(2 * 1024 * 1024));
     let mut zip = ZipWriter::new(buffer);
 
+    let zip_now = {
+        use chrono::{Datelike as _, Timelike as _};
+        let n = chrono::Utc::now();
+        zip::DateTime::from_date_and_time(
+            n.year() as u16,
+            n.month() as u8,
+            n.day() as u8,
+            n.hour() as u8,
+            n.minute() as u8,
+            n.second().min(59) as u8,
+        )
+        .unwrap_or_default()
+    };
     let options = FileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
+        .last_modified_time(zip_now)
         .unix_permissions(0o644);
 
     // 1. Dictamen Pericial Ejecutivo Completo (3 páginas sin censura, sincronizado al centavo con el Pre-Dictamen)

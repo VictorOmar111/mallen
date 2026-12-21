@@ -230,14 +230,24 @@
         };
 
         try {
-            const resp = await fetch("/api/scan", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
-            });
+            const scanCtrl = new AbortController();
+            const scanTimer = setTimeout(() => scanCtrl.abort(), 10000);
+            let resp;
+            try {
+                resp = await fetch("/api/scan", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                    signal: scanCtrl.signal
+                });
+            } finally {
+                clearTimeout(scanTimer);
+            }
             if (!resp.ok) throw new Error("HTTP " + resp.status);
             const data = await resp.json();
+            window.MallenState = { lastScan: data, taxId: data.tax_id || effectiveTaxOrName, updatedAt: Date.now() };
             window.lastAuditData = data;
+            window.__lastFullScanResponse = data;
 
             currentTaxId = data.tax_id || effectiveTaxOrName;
 
@@ -333,11 +343,16 @@
                 safeSetHref("btn-go-micro", `/api/micro_scan/${encodedId}`);
                 safeSetHref("btn-go-checkout", `/checkout?ref=${encodedId}`);
 
+                if (typeof window.__mallenRefreshVectorsUI === "function") window.__mallenRefreshVectorsUI();
                 box.scrollIntoView({ behavior: "smooth", block: "nearest" });
             }
         } catch (err) {
             console.error("Error en escaneo:", err);
-            window.location.href = `/verify/${encodeURIComponent(effectiveTaxOrName)}`;
+            const box = document.getElementById("live-scan-result");
+            if (box) {
+                box.classList.remove("hidden");
+                safeSetText("res-razon", "Error al ejecutar diagnóstico: " + (err?.message || "intente nuevamente"));
+            }
         } finally {
             if (btn) {
                 btn.textContent = origText;
@@ -625,75 +640,8 @@ window.initInteractiveRiskSandboxCards = function() {
 
 // Interceptar respuestas de `/api/scan` y `/api/lookup` para sincronizar el Sandbox y mostrar
 // la Inteligencia 360° (ISN Estatal, Sucursales DENUE, Estrato INEGI y Ley Local PIPC)
-(function bindOmnidirectionalFetchSync() {
-  const origFetch = window.fetch;
-  if (!origFetch || window.__mallenOmnidirectionalBound) return;
-  window.__mallenOmnidirectionalBound = true;
+// [FASE 1] bindOmnidirectionalFetchSync eliminado (sin doble fetch ni innerHTML inseguro).
 
-  window.fetch = async function(...args) {
-    const resp = await origFetch.apply(this, args);
-    try {
-      const urlStr = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
-      if (urlStr.indexOf('/api/scan') !== -1 || urlStr.indexOf('/api/lookup') !== -1) {
-        const clone = resp.clone();
-        clone.json().then((data) => {
-          const fine = Number(data.total_estimated_fine_mxn || data.exact_vemp_fine_mxn || 0);
-          const emp = Number(data.estimated_employees || 0);
-          const score = Number(data.risk_score || data.exact_risk_score || 76);
-          if (fine > 0) window.__lastScannedVempMxn = fine;
-          if (emp > 0) {
-            window.__lastScannedEmpCount = emp;
-            const sbxSlider = document.querySelector('#risk-sandbox-section input[type="range"], input[type="range"]');
-            if (sbxSlider) {
-              if (emp > Number(sbxSlider.max || 1000)) sbxSlider.max = String(emp + 200);
-              sbxSlider.value = String(emp);
-            }
-          }
-          if (score > 0) window.__lastScannedScore = score;
-          if (typeof window.__triggerSandboxRecalc === 'function') {
-            window.__triggerSandboxRecalc();
-          }
-
-          // Si viene de /api/scan, consultar también /api/lookup en segundo plano para inyectar
-          // la barra de Inteligencia 360° (ISN Estatal, Sucursales y Ley PIPC Local) dentro de `#live-scan-result`
-          if (urlStr.indexOf('/api/scan') !== -1 && (data.tax_id || data.razon_social)) {
-            const qKey = data.tax_id && data.tax_id !== 'SIN-RFC' ? data.tax_id : data.razon_social;
-            origFetch('/api/lookup?rfc=' + encodeURIComponent(qKey))
-              .then((r2) => r2.ok ? r2.json() : null)
-              .then((lk) => {
-                if (!lk || !lk.razon_social) return;
-                const resContainer = document.getElementById('live-scan-result');
-                if (!resContainer) return;
-                let box360 = document.getElementById('mallen-inline-360-intel-strip');
-                if (!box360) {
-                  box360 = document.createElement('div');
-                  box360.id = 'mallen-inline-360-intel-strip';
-                  box360.className = 'mt-4 p-4 rounded-xl border border-emerald-500/30 bg-slate-950/60 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs';
-                  resContainer.appendChild(box360);
-                }
-                const isnMxn = Number(lk.estimated_monthly_isn_mxn || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                box360.innerHTML =
-                  '<div>' +
-                    '<span class="font-bold text-emerald-400 block uppercase">Estrato Oficial INEGI DENUE</span>' +
-                    '<span class="text-slate-200">' + (lk.estrato_personal || 'Registrado') + ' • ' + (lk.branch_count || 1) + ' unidad(es) (' + (lk.estimated_employees || emp) + ' colaboradores)</span>' +
-                  '</div>' +
-                  '<div>' +
-                    '<span class="font-bold text-sky-400 block uppercase">Jurisdicción e ISN Estatal (' + ((Number(lk.isn_rate_pct || 0.03) * 100).toFixed(1)) + '%)</span>' +
-                    '<span class="text-slate-200">' + (lk.entidad_federativa || 'CIUDAD DE MÉXICO') + ' • ISN Est.: $' + isnMxn + ' MXN/mes</span>' +
-                  '</div>' +
-                  '<div>' +
-                    '<span class="font-bold text-amber-400 block uppercase">Marco Local de Protección Civil</span>' +
-                    '<span class="text-slate-200">' + (lk.local_pipc_law || 'Ley Estatal de Gestión Integral de Riesgos y Protección Civil') + '</span>' +
-                  '</div>';
-              })
-              .catch(() => {});
-          }
-        }).catch(() => {});
-      }
-    } catch (_) {}
-    return resp;
-  };
-})();
 
 // ============================================================================
 // 2. MENÚ DESPLEGABLE LATERAL EXCLUSIVO PARA VERSIÓN MÓVIL (DRAWER RESPONSIVO)
@@ -779,13 +727,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
-// 1. Despliegue estable de "Ver los Vectores Evaluados (Clic / Pasar Cursor)" en la portada
+// 1. Despliegue estable de "Ver los Vectores Evaluados" en la portada (v96: sin bucle MutationObserver)
 (function bindMainPageVectorsExpanderV95() {
-  let hoverOpenTimer = null;
-
   function renderVectorsDrawer(triggerEl) {
     let panel = document.getElementById("mallen-main-vectors-panel");
-    const hostParent = triggerEl.closest("div.mt-4") || triggerEl.closest("div.p-4") || triggerEl.parentElement;
+    const hostParent = document.getElementById("live-scan-result") || triggerEl.parentElement;
     if (!hostParent) return;
 
     if (!panel) {
@@ -795,8 +741,10 @@ document.addEventListener('DOMContentLoaded', () => {
       hostParent.appendChild(panel);
     }
 
-    const scanData = window.__lastFullScanResponse || {};
-    const vecs = Array.isArray(scanData.vectors) ? scanData.vectors : [];
+    const scanData = window.lastAuditData || window.__lastFullScanResponse || {};
+    const vecs = Array.isArray(scanData.findings) ? scanData.findings
+               : Array.isArray(scanData.vectors) ? scanData.vectors
+               : Array.isArray(scanData.hallazgos) ? scanData.hallazgos : [];
     const scianTxt = scanData.codigo_scian || "541610";
     const empTxt = scanData.estimated_employees || document.getElementById("cal_emp")?.value || "1";
     const totalTxt = Number(scanData.total_estimated_fine_mxn || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -808,94 +756,58 @@ document.addEventListener('DOMContentLoaded', () => {
           '<span class="font-mono-data text-slate-300">Total: $' + totalTxt + ' MXN</span>' +
         '</div>' +
         vecs.map(function (v, i) {
-          const fineFmt = Number(v.multa_estimada_mxn || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          const fineNum = Number(v.estimated_fine_mxn ?? v.multa_estimada_mxn ?? v.multa_mxn ?? 0);
+          const fineFmt = fineNum.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          const code = v.code || v.codigo_norma || v.vector || 'Vector';
+          const desc = v.title || v.description || v.hallazgo || v.descripcion || 'Evaluado para el giro y plantilla';
           return '<div class="p-2.5 rounded-lg border border-slate-800/90 flex flex-wrap items-center justify-between gap-2">' +
-            '<div><strong class="text-slate-100">#' + (i + 1) + ' ' + (v.codigo_norma || v.vector || 'Vector') + '</strong> - <span class="text-slate-300">' + (v.hallazgo || v.descripcion || 'Evaluado para el giro y plantilla') + '</span></div>' +
+            '<div><strong class="text-slate-100">#' + (i + 1) + ' ' + code + '</strong> - <span class="text-slate-300">' + desc + '</span></div>' +
             '<span class="font-mono-data font-bold text-slate-100">$' + fineFmt + ' MXN</span>' +
           '</div>';
         }).join("");
     } else {
       panel.innerHTML =
         '<div class="font-bold text-white uppercase mb-1">Vectores Normativos Evaluados - SCIAN ' + scianTxt + ' (' + empTxt + ' colaborador(es))</div>' +
-        '<p class="text-slate-300">Auditoria deterministica sobre 39 NOMs STPS, Materialidad Fiscal SAT (Art. 69-B), IMSS/REPSE, Privacidad (LFPDPPP) y disposiciones aplicables. Exposicion consolidada: <strong class="text-white">$' + totalTxt + ' MXN</strong>.</p>';
+        '<p class="text-slate-300">Auditoria deterministica sobre NOMs STPS, Materialidad Fiscal SAT (Art. 69-B), IMSS/REPSE, Privacidad (LFPDPPP) y disposiciones aplicables. Exposicion consolidada: <strong class="text-white">$' + totalTxt + ' MXN</strong>.</p>';
     }
     panel.classList.remove("hidden");
   }
 
   function attachVectorExpander() {
-    const containers = [
-      document.getElementById("live-scan-result"),
-      document.getElementById("express-check")
-    ].filter(Boolean);
+    const el = document.getElementById("res-findings-count");
+    if (!el || el.dataset.vecExpV95) return;
+    el.dataset.vecExpV95 = "1";
+    el.style.cursor = "pointer";
+    el.classList.add("underline", "decoration-emerald-500/60", "hover:text-emerald-300");
 
-    containers.forEach(function (root) {
-      root.querySelectorAll("button, a, div, span").forEach(function (el) {
-        const txt = (el.textContent || "").trim();
-        if ((txt.indexOf("Vectores Evaluados") !== -1 || txt.indexOf("Ver los ") !== -1) && !el.dataset.vecExpV95) {
-          el.dataset.vecExpV95 = "1";
-          el.style.cursor = "pointer";
-
-          el.addEventListener("click", function (ev) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            clearTimeout(hoverOpenTimer);
-            const panel = document.getElementById("mallen-main-vectors-panel");
-            if (panel && !panel.classList.contains("hidden")) {
-              panel.classList.add("hidden");
-            } else {
-              renderVectorsDrawer(el);
-            }
-          });
-
-          el.addEventListener("mouseenter", function () {
-            clearTimeout(hoverOpenTimer);
-            hoverOpenTimer = setTimeout(function () {
-              renderVectorsDrawer(el);
-            }, 180);
-          });
-        }
-      });
+    el.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const panel = document.getElementById("mallen-main-vectors-panel");
+      if (panel && !panel.classList.contains("hidden")) {
+        panel.classList.add("hidden");
+      } else {
+        renderVectorsDrawer(el);
+      }
     });
   }
 
   function sanitize360StripValues() {
     const strip = document.getElementById("mallen-inline-360-intel-strip");
     if (!strip) return;
-    strip.innerHTML = strip.innerHTML
+    const orig = strip.innerHTML;
+    const next = orig
       .replace(/JURISDICCI.N E ISN ESTATAL \([^)]*\)/g, "JURISDICCION E ISN ESTATAL (3.0%)")
       .replace(/PENDIENTE DE JURISDICCI.N/g, "CIUDAD DE MEXICO");
+    if (next !== orig) strip.innerHTML = next;
   }
 
-  const origF = window.fetch;
-  if (origF && !window.__mallenVecScanHookedV95) {
-    window.__mallenVecScanHookedV95 = true;
-    window.fetch = async function (...args) {
-      const r = await origF.apply(this, args);
-      try {
-        const u = typeof args[0] === "string" ? args[0] : (args[0]?.url || "");
-        if (u.indexOf("/api/scan") !== -1) {
-          r.clone().json().then(function (d) {
-            window.__lastFullScanResponse = d;
-            setTimeout(function () {
-              attachVectorExpander();
-              sanitize360StripValues();
-            }, 120);
-          }).catch(function () {});
-        }
-      } catch (_) {}
-      return r;
-    };
-  }
-
-  const obs = new MutationObserver(function () {
-    attachVectorExpander();
-    sanitize360StripValues();
-  });
-  if (document.body) obs.observe(document.body, { childList: true, subtree: true });
   document.addEventListener("DOMContentLoaded", function () {
     attachVectorExpander();
     sanitize360StripValues();
   });
+
+  // Ejecutar una sola vez tras cada /api/scan sin MutationObserver global
+  window.__mallenRefreshVectorsUI = function () { attachVectorExpander(); sanitize360StripValues(); };
+
 })();
-
-

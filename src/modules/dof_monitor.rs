@@ -16,7 +16,7 @@ pub fn get_active_dof_alerts_for_scian(scian: &str) -> Vec<DofRegulatoryAlert> {
         DofRegulatoryAlert {
             fecha_dof: "Vigente 2026 • INEGI / STPS / SAT",
             organo: "INEGI / CONASAMI / STPS",
-            precepto: "Actualización de la Unidad de Medida y Actualización (UMA $113.14 MXN) y Tabulador PASL",
+            precepto: "Actualización de la Unidad de Medida y Actualización (UMA $117.31 MXN) y Tabulador PASL",
             scian_afectados: "TODOS LOS SECTORES",
             resumen_ejecutivo: "Incremento en la base cuantificadora de multas administrativas federales (STPS Arts. 992-1004 LFT, LFPDPPP Art. 64 e IMSS Art. 304-B).",
             accion_preventiva: "Actualizar matrices de riesgo y actas de Comisión Mixta NOM-019/030 al ejercicio en curso.",

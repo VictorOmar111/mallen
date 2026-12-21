@@ -9,7 +9,7 @@
     if counter(page).get().first() > 1 [
       #grid(
         columns: (1fr, auto),
-        align(left)[#text(size: 6.3pt, weight: "bold", fill: rgb("#0f172a"))[FIRMA MALLEN® • EXPEDIENTE CORPORATIVO DE CUMPLIMIENTO INTEGRAL • {{EMPRESA_TAX_ID}}]],
+        align(left)[#text(size: 6.3pt, weight: "bold", fill: rgb("{{PARTNER_COLOR_HEX}}"))[{{PARTNER_HEADER}} • EXPEDIENTE PREVENTIVO DE CUMPLIMIENTO • {{EMPRESA_TAX_ID}}]],
         align(right)[#text(size: 6.3pt, fill: rgb("#475569"))[SELLO CRIPTOGRÁFICO SHA-256: {{AUDIT_HASH}}]]
       )
       #v(-0.15cm)
@@ -113,7 +113,7 @@
 
 #text(size: 7.8pt, weight: "bold", fill: rgb("#0f172a"))[1. METODOLOGÍA DE PARAMETRIZACIÓN POR GIRO SCIAN, CAPACIDAD ECONÓMICA Y PRIMA IMSS]
 #v(0.05em)
-Dictamen pericial compilado específicamente para *"{{EMPRESA_NOMBRE}}"* (`{{EMPRESA_TAX_ID}}`), evaluando su actividad económica registrada (*{{EMPRESA_ACTIVIDAD}}*) en la jurisdicción de *{{EMPRESA_JURISDICCION}}*. Los cálculos sancionatorios en Unidades de Medida y Actualización (UMA 2026: \$113.14 MXN) ponderan la capacidad económica y plantilla conforme al Art. 992 de la LFT y Art. 75 del CFF, manteniendo correspondencia determinística exacta entre esta Matriz Consolidada y el Anexo Técnico de los 37 Vectores Normativos (Página 2).
+Dictamen pericial compilado específicamente para *"{{EMPRESA_NOMBRE}}"* (`{{EMPRESA_TAX_ID}}`), evaluando su actividad económica registrada (*{{EMPRESA_ACTIVIDAD}}*) en la jurisdicción de *{{EMPRESA_JURISDICCION}}*. Los cálculos sancionatorios en Unidades de Medida y Actualización (UMA 2026: \$117.31 MXN) ponderan la capacidad económica y plantilla conforme al Art. 992 de la LFT y Art. 75 del CFF, manteniendo correspondencia determinística exacta entre esta Matriz Consolidada y el Anexo Técnico de los 37 Vectores Normativos (Página 2).
 
 #v(0.08em)
 
@@ -360,7 +360,7 @@ Dictamen pericial compilado específicamente para *"{{EMPRESA_NOMBRE}}"* (`{{EMP
 #v(0.16em)
 
 // BLOQUE DE FIRMA PERICIAL Y SELLO DE INTEGRIDAD EN PÁGINA 3
-#box(width: 100%, fill: rgb("#0f172a"), stroke: 0.8pt + rgb("#10b981"), radius: 4pt, inset: 7pt)[
+#box(width: 100%, fill: rgb("{{PARTNER_COLOR_HEX}}"), stroke: 0.8pt + rgb("#10b981"), radius: 4pt, inset: 7pt)[
   #grid(
     columns: (1fr, auto),
     gutter: 10pt,
@@ -368,7 +368,7 @@ Dictamen pericial compilado específicamente para *"{{EMPRESA_NOMBRE}}"* (`{{EMP
       #text(size: 6.7pt, weight: "bold", fill: rgb("#34d399"))[SELLO QR DE VERIFICACIÓN INMUTABLE • CERTIFICACIÓN CRIPTOGRÁFICA DE INTEGRIDAD Y ALCANCE METODOLÓGICO (ARTS. 89–93 CÓDIGO DE COMERCIO)]
       #linebreak()
       #text(size: 5.9pt, fill: rgb("#e2e8f0"))[
-        El presente Dictamen Pericial y sus Anexos I y II han sido compilados por *{{AUDITOR_NOMBRE}}* (Estándar: `{{AUDITOR_CEDULA}}` | Nodo: `{{AUDITOR_DC5}}`). La huella criptográfica `{{AUDIT_HASH}}` garantiza la inalterabilidad del expediente. Los vectores clasificados como *"EXENTO SCIAN"* o *"BLINDADO"* reflejan una contingencia de \$0.00 MXN para el giro evaluado.
+        El presente Diagnóstico Preventivo Orientativo y sus Anexos I y II han sido compilados por *{{AUDITOR_NOMBRE}}* (Estándar: `{{AUDITOR_CEDULA}}` | Nodo: `{{AUDITOR_DC5}}`) con registros públicos (DENUE/INEGI, SAT, STPS) al corte vigente (UMA 2026). Las coincidencias sin RFC directo son estimaciones probabilísticas; este documento no sustituye un peritaje formal ratificado ni asesoría jurídica personalizada. La huella `{{AUDIT_HASH}}` garantiza la integridad del expediente y los vectores *"EXENTO SCIAN"* o *"BLINDADO"* reflejan \$0.00 MXN de contingencia estimada.
       ]
     ],
     align(right + horizon)[

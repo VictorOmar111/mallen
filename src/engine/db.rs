@@ -54,6 +54,28 @@ impl DbState {
     }
 
     pub async fn init_schema(&self) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS checkout_dispute_evidence (
+                session_id TEXT PRIMARY KEY,
+                ref_code TEXT NOT NULL,
+                plan_slug TEXT NOT NULL,
+                amount_mxn INTEGER NOT NULL,
+                client_ip TEXT NOT NULL,
+                user_agent TEXT NOT NULL,
+                disclaimer_version TEXT NOT NULL,
+                disclaimer_sha256 TEXT NOT NULL,
+                accepted_at_utc TEXT NOT NULL,
+                paid_at_utc TEXT
+            )",
+        )
+        .execute(&self.pool)
+        .await?;
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_dispute_ref_code ON checkout_dispute_evidence(ref_code)",
+        )
+        .execute(&self.pool)
+        .await?;
+
         // 1. Tabla de prospectos
         sqlx::query(
             r#"
@@ -100,6 +122,116 @@ impl DbState {
                 updated_at TEXT NOT NULL
             );
             "#,
+        )
+        .execute(&self.pool)
+        .await?;
+
+        // 2b. Tablas de Mallen Core (Agencias / Despachos y Jobs)
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS agency_accounts (
+                api_key TEXT PRIMARY KEY,
+                partner_name TEXT NOT NULL,
+                email TEXT DEFAULT '',
+                plan TEXT DEFAULT 'trial_30d',
+                credits_remaining INTEGER DEFAULT 5,
+                trial_expires_at INTEGER NOT NULL,
+                active INTEGER DEFAULT 1,
+                created_at INTEGER DEFAULT (strftime('%s','now')),
+                color_primario_hex TEXT NOT NULL DEFAULT '#0b132b',
+                logo_path TEXT NOT NULL DEFAULT '',
+                stripe_customer_id TEXT NOT NULL DEFAULT '',
+                checkout_session_id TEXT NOT NULL DEFAULT ''
+            )
+            "#,
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS agency_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                api_key TEXT NOT NULL,
+                tax_id TEXT NOT NULL,
+                created_at INTEGER DEFAULT (strftime('%s','now')),
+                UNIQUE(api_key, tax_id)
+            )
+            "#,
+        )
+        .execute(&self.pool)
+        .await?;
+
+        // Migración idempotente de marca blanca y Stripe en agency_accounts
+        for alter_sql in [
+            "ALTER TABLE agency_accounts ADD COLUMN color_primario_hex TEXT NOT NULL DEFAULT '#0b132b'",
+            "ALTER TABLE agency_accounts ADD COLUMN logo_path TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE agency_accounts ADD COLUMN stripe_customer_id TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE agency_accounts ADD COLUMN checkout_session_id TEXT NOT NULL DEFAULT ''",
+        ] {
+            if let Err(e) = sqlx::query(alter_sql).execute(&self.pool).await {
+                let msg = e.to_string().to_lowercase();
+                if !msg.contains("duplicate column name") {
+                    tracing::warn!("Error en migración agency_accounts ({}): {}", alter_sql, e);
+                }
+            }
+        }
+
+        // Reemplazar índice no único previo por índice único parcial (anti-doble aprovisionamiento)
+        sqlx::query("DROP INDEX IF EXISTS idx_agency_checkout_session")
+            .execute(&self.pool)
+            .await?;
+
+        sqlx::query(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_agency_checkout_session_uniq              ON agency_accounts(checkout_session_id)              WHERE checkout_session_id != ''",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_agency_stripe_customer ON agency_accounts(stripe_customer_id) WHERE stripe_customer_id != ''",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_agency_email_norm ON agency_accounts(LOWER(TRIM(email))) WHERE email != ''",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS agency_credit_ledger (
+                session_id TEXT PRIMARY KEY,
+                api_key TEXT NOT NULL,
+                plan TEXT NOT NULL,
+                credits_added INTEGER NOT NULL,
+                validity_days INTEGER NOT NULL,
+                is_renewal INTEGER NOT NULL DEFAULT 0,
+                backup_email_sent_at TEXT NOT NULL DEFAULT '',
+                sales_rep TEXT NOT NULL DEFAULT '',
+                created_at INTEGER DEFAULT (strftime('%s','now'))
+            )
+            "#,
+        )
+        .execute(&self.pool)
+        .await?;
+
+        for alter_sql in [
+            "ALTER TABLE agency_accounts ADD COLUMN sales_rep TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE agency_accounts ADD COLUMN active_session_token TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE agency_credit_ledger ADD COLUMN sales_rep TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE agency_credit_ledger ADD COLUMN backup_email_sent_at TEXT NOT NULL DEFAULT ''",
+        ] {
+            if let Err(e) = sqlx::query(alter_sql).execute(&self.pool).await {
+                if !e.to_string().to_lowercase().contains("duplicate column name") {
+                    return Err(e);
+                }
+            }
+        }
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_ledger_sales_rep ON agency_credit_ledger(sales_rep) WHERE sales_rep != ''",
         )
         .execute(&self.pool)
         .await?;
@@ -608,9 +740,450 @@ pub struct AgencyAccount {
     pub credits_remaining: i64,
     pub trial_expires_at: i64,
     pub active: bool,
+    pub color_primario_hex: String,
+    pub logo_path: String,
+    pub stripe_customer_id: String,
+}
+
+pub fn sanitize_hex_color(raw: &str) -> String {
+    let s = raw.trim();
+    if s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+        s.to_lowercase()
+    } else {
+        "#0b132b".to_string()
+    }
+}
+
+pub fn sanitize_sales_rep(raw: &str) -> String {
+    let clean: String = raw
+        .trim()
+        .to_ascii_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(32)
+        .collect();
+    if clean.len() < 2 {
+        String::new()
+    } else {
+        clean
+    }
+}
+
+pub fn sanitize_logo_filename(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty()
+        || s.contains("..")
+        || s.contains('/')
+        || s.contains('\\')
+        || !s.to_lowercase().ends_with(".png")
+        || !s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        return String::new();
+    }
+    s.to_string()
 }
 
 impl DbState {
+    pub async fn save_checkout_evidence(
+        &self,
+        session_id: &str,
+        ref_code: &str,
+        plan_slug: &str,
+        amount_mxn: i64,
+        client_ip: &str,
+        user_agent: &str,
+        disclaimer_version: &str,
+        disclaimer_sha256: &str,
+        accepted_at_utc: &str,
+    ) -> Result<(), String> {
+        sqlx::query(
+            "INSERT INTO checkout_dispute_evidence              (session_id, ref_code, plan_slug, amount_mxn, client_ip, user_agent, disclaimer_version, disclaimer_sha256, accepted_at_utc)              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)              ON CONFLICT(session_id) DO NOTHING",
+        )
+        .bind(session_id)
+        .bind(ref_code)
+        .bind(plan_slug)
+        .bind(amount_mxn)
+        .bind(client_ip)
+        .bind(user_agent)
+        .bind(disclaimer_version)
+        .bind(disclaimer_sha256)
+        .bind(accepted_at_utc)
+        .execute(&self.pool)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    pub async fn mark_checkout_evidence_paid(
+        &self,
+        session_id: &str,
+        paid_at_utc: &str,
+    ) -> Result<u64, String> {
+        sqlx::query(
+            "UPDATE checkout_dispute_evidence SET paid_at_utc = COALESCE(paid_at_utc, ?1) WHERE session_id = ?2",
+        )
+        .bind(paid_at_utc)
+        .bind(session_id)
+        .execute(&self.pool)
+        .await
+        .map(|res| res.rows_affected())
+        .map_err(|e| e.to_string())
+    }
+
+    pub async fn provision_agency_from_checkout(
+        &self,
+        session_id: &str,
+        stripe_customer_id: &str,
+        plan: &str,
+        credits: i64,
+        validity_days: i64,
+        email: &str,
+        partner_name: &str,
+        sales_rep: &str,
+    ) -> Result<String, String> {
+        match self
+            .provision_agency_from_checkout_tx(
+                session_id,
+                stripe_customer_id,
+                plan,
+                credits,
+                validity_days,
+                email,
+                partner_name,
+                sales_rep,
+            )
+            .await
+        {
+            Ok(key) => Ok(key),
+            Err(err) => {
+                // Si hubo carrera concurrente por el mismo session_id, re-consultar el ledger/cuenta
+                let low = err.to_lowercase();
+                if low.contains("unique") || low.contains("constraint") || low.contains("locked") || low.contains("busy") {
+                    if let Ok(Some((key,))) = sqlx::query_as::<_, (String,)>(
+                        "SELECT api_key FROM agency_credit_ledger WHERE session_id = ?1 LIMIT 1",
+                    )
+                    .bind(session_id)
+                    .fetch_optional(&self.pool)
+                    .await
+                    {
+                        return Ok(key);
+                    }
+                    if let Ok(Some((key,))) = sqlx::query_as::<_, (String,)>(
+                        "SELECT api_key FROM agency_accounts WHERE checkout_session_id = ?1 AND checkout_session_id != '' LIMIT 1",
+                    )
+                    .bind(session_id)
+                    .fetch_optional(&self.pool)
+                    .await
+                    {
+                        return Ok(key);
+                    }
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn provision_agency_from_checkout_tx(
+        &self,
+        session_id: &str,
+        stripe_customer_id: &str,
+        plan: &str,
+        credits: i64,
+        validity_days: i64,
+        email: &str,
+        partner_name: &str,
+        sales_rep: &str,
+    ) -> Result<String, String> {
+        let clean_rep = sanitize_sales_rep(sales_rep);
+        let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
+
+        // 1. Idempotencia estricta por session_id (ledger + compatibilidad legacy)
+        let in_ledger: Option<(String,)> = sqlx::query_as(
+            "SELECT api_key FROM agency_credit_ledger WHERE session_id = ?1 LIMIT 1",
+        )
+        .bind(session_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Some((key,)) = in_ledger {
+            tx.commit().await.map_err(|e| e.to_string())?;
+            return Ok(key);
+        }
+
+        let existing_sess: Option<(String,)> = sqlx::query_as(
+            "SELECT api_key FROM agency_accounts WHERE checkout_session_id = ?1 AND checkout_session_id != '' LIMIT 1",
+        )
+        .bind(session_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Some((key,)) = existing_sess {
+            tx.commit().await.map_err(|e| e.to_string())?;
+            return Ok(key);
+        }
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+
+        let clean_cust = stripe_customer_id.trim();
+        let clean_email = email.trim().to_ascii_lowercase();
+        let usable_email = !clean_email.is_empty()
+            && clean_email.contains('@')
+            && clean_email != "cliente@mallen.lat";
+
+        // 2. Buscar cuenta existente para recarga / renovación (aprovechando índices parciales)
+        let mut existing_acc: Option<(String, String, i64)> = None;
+        if !clean_cust.is_empty() {
+            existing_acc = sqlx::query_as(
+                "SELECT api_key, plan, trial_expires_at FROM agency_accounts WHERE stripe_customer_id = ?1 AND stripe_customer_id != '' ORDER BY active DESC, created_at DESC LIMIT 1",
+            )
+            .bind(clean_cust)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        if existing_acc.is_none() && usable_email {
+            existing_acc = sqlx::query_as(
+                "SELECT api_key, plan, trial_expires_at FROM agency_accounts WHERE LOWER(TRIM(email)) = ?1 AND email != '' ORDER BY active DESC, created_at DESC LIMIT 1",
+            )
+            .bind(&clean_email)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+
+        if let Some((existing_key, current_plan, current_expires)) = existing_acc {
+            let is_single_topup = plan == "credito_individual";
+            let target_plan = if is_single_topup && !current_plan.trim().is_empty() {
+                current_plan.as_str()
+            } else {
+                plan
+            };
+            let new_expires = if is_single_topup {
+                if current_expires > now {
+                    current_expires
+                } else {
+                    now + validity_days * 86400
+                }
+            } else {
+                current_expires.max(now) + validity_days * 86400
+            };
+
+            sqlx::query(
+                "UPDATE agency_accounts SET credits_remaining = MAX(0, credits_remaining) + ?1, trial_expires_at = ?2, plan = ?3, active = 1, stripe_customer_id = CASE WHEN ?4 != '' THEN ?4 ELSE stripe_customer_id END, checkout_session_id = ?5, sales_rep = CASE WHEN sales_rep = '' AND ?6 != '' THEN ?6 ELSE sales_rep END WHERE api_key = ?7",
+            )
+            .bind(credits)
+            .bind(new_expires)
+            .bind(target_plan)
+            .bind(clean_cust)
+            .bind(session_id)
+            .bind(&clean_rep)
+            .bind(&existing_key)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            sqlx::query(
+                "INSERT INTO agency_credit_ledger (session_id, api_key, plan, credits_added, validity_days, is_renewal, sales_rep) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)",
+            )
+            .bind(session_id)
+            .bind(&existing_key)
+            .bind(plan)
+            .bind(credits)
+            .bind(validity_days)
+            .bind(&clean_rep)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            tx.commit().await.map_err(|e| e.to_string())?;
+            return Ok(existing_key);
+        }
+
+        // 3. Alta de cuenta nueva (entropía obligatoria)
+        let mut rnd = [0u8; 12];
+        {
+            use std::io::Read;
+            let mut f = std::fs::File::open("/dev/urandom")
+                .map_err(|e| format!("Error abriendo /dev/urandom: {}", e))?;
+            f.read_exact(&mut rnd)
+                .map_err(|e| format!("Error leyendo entropía de /dev/urandom: {}", e))?;
+        }
+        let hex: String = rnd.iter().map(|b| format!("{:02X}", b)).collect();
+        let api_key = format!("MALLEN-CORE-{}", hex);
+        let expires = now + validity_days * 86400;
+
+        sqlx::query(
+            "INSERT INTO agency_accounts (api_key, partner_name, email, plan, credits_remaining, trial_expires_at, active, color_primario_hex, logo_path, stripe_customer_id, checkout_session_id, sales_rep) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, '#0f172a', '', ?7, ?8, ?9)",
+        )
+        .bind(&api_key)
+        .bind(partner_name)
+        .bind(if usable_email { clean_email.as_str() } else { email.trim() })
+        .bind(plan)
+        .bind(credits)
+        .bind(expires)
+        .bind(clean_cust)
+        .bind(session_id)
+        .bind(&clean_rep)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query(
+            "INSERT INTO agency_credit_ledger (session_id, api_key, plan, credits_added, validity_days, is_renewal, sales_rep) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+        )
+        .bind(session_id)
+        .bind(&api_key)
+        .bind(plan)
+        .bind(credits)
+        .bind(validity_days)
+        .bind(&clean_rep)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        tx.commit().await.map_err(|e| e.to_string())?;
+        Ok(api_key)
+    }
+
+    pub async fn update_agency_branding(
+        &self,
+        api_key: &str,
+        partner_name: &str,
+        color_primario_hex: &str,
+        clear_logo: bool,
+    ) -> Result<u64, String> {
+        let clean_color = sanitize_hex_color(color_primario_hex);
+        let res = if clear_logo {
+            sqlx::query(
+                "UPDATE agency_accounts SET partner_name = ?1, color_primario_hex = ?2, logo_path = '' WHERE api_key = ?3 AND active = 1",
+            )
+            .bind(partner_name)
+            .bind(&clean_color)
+            .bind(api_key)
+            .execute(&self.pool)
+            .await
+        } else {
+            sqlx::query(
+                "UPDATE agency_accounts SET partner_name = ?1, color_primario_hex = ?2 WHERE api_key = ?3 AND active = 1",
+            )
+            .bind(partner_name)
+            .bind(&clean_color)
+            .bind(api_key)
+            .execute(&self.pool)
+            .await
+        };
+        res.map(|r| r.rows_affected()).map_err(|e| e.to_string())
+    }
+
+    pub async fn update_agency_logo(
+        &self,
+        api_key: &str,
+        logo_filename: &str,
+    ) -> Result<u64, String> {
+        let clean_logo = sanitize_logo_filename(logo_filename);
+        sqlx::query(
+            "UPDATE agency_accounts SET logo_path = ?1 WHERE api_key = ?2 AND active = 1",
+        )
+        .bind(&clean_logo)
+        .bind(api_key)
+        .execute(&self.pool)
+        .await
+        .map(|r| r.rows_affected())
+        .map_err(|e| e.to_string())
+    }
+
+    pub async fn is_backup_email_sent(&self, session_id: &str) -> Result<bool, String> {
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT backup_email_sent_at FROM agency_credit_ledger WHERE session_id = ?1 LIMIT 1",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(row.map(|(s,)| !s.trim().is_empty()).unwrap_or(false))
+    }
+
+    pub async fn mark_backup_email_sent(&self, session_id: &str, sent_at: &str) -> Result<u64, String> {
+        sqlx::query(
+            "UPDATE agency_credit_ledger SET backup_email_sent_at = ?1 WHERE session_id = ?2",
+        )
+        .bind(sent_at)
+        .bind(session_id)
+        .execute(&self.pool)
+        .await
+        .map(|r| r.rows_affected())
+        .map_err(|e| e.to_string())
+    }
+
+    pub async fn get_agency_by_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<(String, String, i64)>, String> {
+        let from_ledger: Option<(String, String, i64)> = sqlx::query_as(
+            "SELECT a.api_key, a.plan, a.credits_remaining              FROM agency_credit_ledger l              INNER JOIN agency_accounts a ON a.api_key = l.api_key              WHERE l.session_id = ?1              LIMIT 1",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        if from_ledger.is_some() {
+            return Ok(from_ledger);
+        }
+
+        sqlx::query_as(
+            "SELECT api_key, plan, credits_remaining FROM agency_accounts WHERE checkout_session_id = ?1 AND checkout_session_id != '' LIMIT 1",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())
+    }
+
+    pub async fn rotate_agency_session(&self, api_key: &str) -> Result<String, String> {
+        let mut buf = [0u8; 16];
+        {
+            use std::io::Read as _;
+            let mut f = std::fs::File::open("/dev/urandom").map_err(|e| e.to_string())?;
+            f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        }
+        let token: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
+        sqlx::query(
+            "UPDATE agency_accounts SET active_session_token = ?1 WHERE api_key = ?2 AND active = 1",
+        )
+        .bind(&token)
+        .bind(api_key.trim())
+        .execute(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(token)
+    }
+
+    pub async fn verify_agency_session(
+        &self,
+        api_key: &str,
+        session_token: &str,
+    ) -> Result<bool, String> {
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT COALESCE(active_session_token, '') FROM agency_accounts WHERE api_key = ?1 AND active = 1 LIMIT 1",
+        )
+        .bind(api_key.trim())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some((stored,)) = row else {
+            return Ok(false);
+        };
+        let stored_trim = stored.trim();
+        if stored_trim.is_empty() {
+            return Ok(true);
+        }
+        Ok(stored_trim == session_token.trim())
+    }
+
     pub async fn get_agency_account(
         &self,
         api_key: &str,
@@ -626,7 +1199,10 @@ impl DbState {
                     COALESCE(plan, 'trial_30d') AS plan,
                     COALESCE(credits_remaining, 0) AS credits_remaining,
                     COALESCE(trial_expires_at, 0) AS trial_expires_at,
-                    COALESCE(active, 0) AS active
+                    COALESCE(active, 0) AS active,
+                    COALESCE(color_primario_hex, '#0b132b') AS color_primario_hex,
+                    COALESCE(logo_path, '') AS logo_path,
+                    COALESCE(stripe_customer_id, '') AS stripe_customer_id
              FROM agency_accounts WHERE api_key = ?1 LIMIT 1",
         )
         .bind(key)
@@ -641,6 +1217,9 @@ impl DbState {
             credits_remaining: r.try_get::<i64, _>("credits_remaining").unwrap_or(0),
             trial_expires_at: r.try_get::<i64, _>("trial_expires_at").unwrap_or(0),
             active: r.try_get::<i64, _>("active").unwrap_or(0) != 0,
+            color_primario_hex: sanitize_hex_color(&r.try_get::<String, _>("color_primario_hex").unwrap_or_default()),
+            logo_path: sanitize_logo_filename(&r.try_get::<String, _>("logo_path").unwrap_or_default()),
+            stripe_customer_id: r.try_get::<String, _>("stripe_customer_id").unwrap_or_default(),
         }))
     }
 
@@ -754,5 +1333,27 @@ impl DbState {
                 )
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod agency_branding_tests {
+    use super::{sanitize_hex_color, sanitize_logo_filename};
+
+    #[test]
+    fn test_sanitize_hex_color() {
+        assert_eq!(sanitize_hex_color("#1A2b3C"), "#1a2b3c");
+        assert_eq!(sanitize_hex_color(" #0b132b "), "#0b132b");
+        assert_eq!(sanitize_hex_color("red; background:url(x)"), "#0b132b");
+        assert_eq!(sanitize_hex_color("#123"), "#0b132b");
+    }
+
+    #[test]
+    fn test_sanitize_logo_filename() {
+        assert_eq!(sanitize_logo_filename("despacho_01.png"), "despacho_01.png");
+        assert_eq!(sanitize_logo_filename("../etc/passwd.png"), "");
+        assert_eq!(sanitize_logo_filename("/abs/path.png"), "");
+        assert_eq!(sanitize_logo_filename("logo.svg"), "");
+        assert_eq!(sanitize_logo_filename("logo con espacios.png"), "");
     }
 }
