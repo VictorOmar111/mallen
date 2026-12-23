@@ -5824,5 +5824,46 @@ async fn handle_talento_agendar_route(
     headers: axum::http::HeaderMap,
     Json(payload): Json<worker_inegi_engine::modules::talento::TalentoPayload>,
 ) -> impl IntoResponse {
-    worker_inegi_engine::modules::talento::create_talento_booking(&state.db.pool, &headers, payload).await
+    let (status, json_resp, alert_opt) =
+        worker_inegi_engine::modules::talento::create_talento_booking(&state.db.pool, &headers, payload).await;
+
+    if let Some(alert) = alert_opt {
+        let state_bg = state.clone();
+        tokio::spawn(async move {
+            let from_addr = std::env::var("RESEND_FROM_EMAIL")
+                .unwrap_or_else(|_| "notificaciones@mallen.lat".to_string());
+            let to_addr = std::env::var("TALENTO_ALERT_EMAIL")
+                .unwrap_or_else(|_| "arbitrumnova3@gmail.com".to_string());
+            let subject = format!(
+                "[TALENTO] Nueva cita {} · {} ({} {})",
+                alert.folio, alert.area, alert.fecha_cita, alert.hora_cita
+            );
+            let text_body = format!(
+                "Nueva cita registrada en mallen.lat/talento\nFolio: {}\nArea: {}\nFecha: {} {} hrs (CDMX)\nIdiomas: {}\nOrigen: {}\n\nConsulta el detalle completo en la base interna.",
+                alert.folio, alert.area, alert.fecha_cita, alert.hora_cita, alert.idiomas, alert.source_channel
+            );
+            let html_body = format!(
+                "<p><strong>Nueva cita registrada en FIRMA MALLEN®</strong></p><ul><li><b>Folio:</b> {}</li><li><b>Área:</b> {}</li><li><b>Fecha:</b> {} {} hrs (CDMX)</li><li><b>Idiomas:</b> {}</li><li><b>Origen:</b> {}</li></ul><p><em>Alerta minimizada (sin datos personales sensibles).</em></p>",
+                alert.folio, alert.area, alert.fecha_cita, alert.hora_cita, alert.idiomas, alert.source_channel
+            );
+            let alert_res = deliver_mail_with_retry(
+                &state_bg.http_client,
+                &from_addr,
+                &to_addr,
+                &subject,
+                &text_body,
+                &html_body,
+                &alert.folio,
+                "TALENTO",
+            )
+            .await;
+            let final_status = if alert_res.is_ok() { "SENT" } else { "FAILED" };
+            if let Err(e) = &alert_res {
+                eprintln!("[talento] Error enviando alerta {}: {:?}", alert.folio, e);
+            }
+            worker_inegi_engine::modules::talento::mark_alert_status(&state_bg.db.pool, &alert.folio, final_status).await;
+        });
+    }
+
+    (status, json_resp)
 }

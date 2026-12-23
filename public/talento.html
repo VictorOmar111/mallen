@@ -6,178 +6,206 @@
   <title>Convocatoria Abierta — FIRMA MALLEN®</title>
   <link rel="stylesheet" href="/css/tailwind-local.css?v=2026.140">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/quantum-glass.css?v=2026.140">
-  <link rel="stylesheet" href="/css/pure-light-mode.css?v=2026.140">
-  <script src="/js/theme-init.js?v=2026.140"></script>
+  <link rel="stylesheet" href="/css/enterprise-linear.css?v=2026.140">
+  <link rel="stylesheet" href="/css/mallen-high-impact.css?v=2026.140">
+  <script src="/js/quantum-lights.js?v=2026.140" defer></script>
   <style>
-    body { font-family: 'Inter', sans-serif; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #020617;
+      background-image:
+        radial-gradient(at 12% 12%, rgba(37, 99, 235, 0.28) 0px, transparent 48%),
+        radial-gradient(at 88% 18%, rgba(16, 185, 129, 0.22) 0px, transparent 48%),
+        radial-gradient(at 50% 82%, rgba(99, 102, 241, 0.24) 0px, transparent 52%);
+      background-attachment: fixed;
+    }
     .font-mono-code { font-family: 'JetBrains Mono', monospace; }
+    .role-card { transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.2s ease; }
+    .role-card:hover { border-color: rgba(16, 185, 129, 0.45); transform: translateY(-2px); }
     .role-card[data-selected="true"] {
+      border-color: #10b981 !important;
+      background-color: rgba(16, 185, 129, 0.10) !important;
+      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45);
+    }
+    .lang-chip[data-active="true"] {
       border-color: #10b981;
-      background-color: rgba(16, 185, 129, 0.08);
+      background-color: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
     }
     .talento-input {
-      background-color: var(--mallen-input-bg, #020617);
-      color: var(--mallen-input-fg, #f8fafc);
-      border: 1px solid var(--mallen-input-border, #334155);
+      background-color: rgba(2, 6, 23, 0.85);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.25);
     }
-    html.light-mode .talento-input,
-    body.light-mode .talento-input {
-      background-color: #ffffff;
-      color: #0f172a;
-      border-color: #cbd5e1;
-    }
+    .talento-input:focus { border-color: #10b981; outline: none; }
   </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
+<body class="text-slate-100 min-h-screen antialiased flex flex-col">
 
-  <header class="border-b border-slate-800/80 bg-slate-950/90 sticky top-0 z-30">
-    <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+  <header class="border-b border-white/10 bg-slate-950/80 sticky top-0 z-40">
+    <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
       <a href="/" class="block">
         <span class="block text-base sm:text-lg font-extrabold tracking-tight text-white">FIRMA MALLEN®</span>
         <span class="block text-[11px] font-semibold uppercase tracking-widest text-emerald-400">INGENIERÍA LEGAL PREVENTIVA</span>
       </a>
-      <div class="flex items-center gap-4">
-        <span class="hidden sm:inline-block font-mono-code text-[11px] uppercase tracking-widest text-slate-400 border border-slate-800 px-2.5 py-1 rounded">
-          CONVOCATORIA · MX / INTL
-        </span>
-        <button type="button" id="talento-theme-btn"
-          class="text-xs font-mono-code px-3 py-1.5 rounded border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 transition cursor-pointer">
-          Tema
-        </button>
-      </div>
+      <a href="/" class="px-4 py-2 rounded-xl bg-slate-900/90 border border-white/15 text-xs font-mono-code text-slate-200 hover:text-white hover:border-emerald-400/50 transition">
+        ← Portal Principal
+      </a>
     </div>
   </header>
 
-  <main class="max-w-6xl mx-auto px-6 py-12 space-y-14">
+  <main class="max-w-6xl mx-auto px-6 py-12 space-y-12 w-full flex-grow relative z-10">
 
-    <section class="border-b border-slate-800 pb-10">
+    <!-- Hero -->
+    <section class="border-b border-white/10 pb-10">
       <div class="font-mono-code text-xs uppercase tracking-widest text-emerald-400 mb-3">
-        [ INCORPORACIÓN DIRECTA · SIN INTERMEDIARIOS ]
+        CONVOCATORIA ABIERTA · MÉXICO Y OPERACIONES INTERNACIONALES
       </div>
       <h1 class="text-3xl sm:text-5xl font-extrabold tracking-tight text-white max-w-4xl leading-tight">
         Construimos infraestructura legal. Buscamos operadores, no empleados.
       </h1>
-      <p class="mt-4 text-slate-400 max-w-3xl text-base sm:text-lg leading-relaxed">
-        Operamos bajo esquema mercantil por resultados, sin nómina fija ni burocracia. Cada área funciona con <strong class="text-slate-200">honorarios por entregable o participación directa por operación</strong>, en modalidad remota.
+      <p class="mt-4 text-slate-300 max-w-3xl text-base sm:text-lg leading-relaxed">
+        Operamos bajo esquema mercantil por resultados, sin nómina fija ni burocracia. Cada área funciona con <strong class="text-white">honorarios por entregable o participación directa por operación</strong>, en modalidad remota.
       </p>
+
+      <!-- Proceso en 3 pasos -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8">
+        <div class="rounded-xl border border-white/10 bg-slate-900/50 p-4">
+          <div class="font-mono-code text-[11px] text-emerald-400">PASO 01</div>
+          <div class="font-bold text-sm text-white mt-1">Registro y cita directa</div>
+          <p class="text-xs text-slate-400 mt-1">Elige tu área, completa el filtro técnico y reserva fecha y hora en tiempo real.</p>
+        </div>
+        <div class="rounded-xl border border-white/10 bg-slate-900/50 p-4">
+          <div class="font-mono-code text-[11px] text-emerald-400">PASO 02</div>
+          <div class="font-bold text-sm text-white mt-1">Entrevista de 20 minutos</div>
+          <p class="text-xs text-slate-400 mt-1">Validación directa de trayectoria, criterio operativo y metas del área.</p>
+        </div>
+        <div class="rounded-xl border border-white/10 bg-slate-900/50 p-4">
+          <div class="font-mono-code text-[11px] text-emerald-400">PASO 03</div>
+          <div class="font-bold text-sm text-white mt-1">Acuerdo mercantil e integración</div>
+          <p class="text-xs text-slate-400 mt-1">Firma de contrato de prestación de servicios + NDA y acceso a la operación.</p>
+        </div>
+      </div>
     </section>
 
+    <!-- Áreas abiertas -->
     <section>
-      <div class="flex items-end justify-between mb-6">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-6">
         <div>
           <span class="font-mono-code text-xs uppercase tracking-widest text-slate-400">01 — SELECCIONA TU ÁREA</span>
           <h2 class="text-2xl font-bold text-white mt-1">Estructura Abierta</h2>
         </div>
-        <span class="text-xs font-mono-code text-slate-500">Haz clic en un bloque para seleccionarlo</span>
+        <span class="text-xs font-mono-code text-slate-400">Haz clic en un bloque para activar su filtro</span>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-5" id="roles-grid">
-        <article class="role-card cursor-pointer rounded-xl border border-slate-800 bg-slate-900/50 p-6 transition hover:border-slate-600"
+        <article class="role-card mallen-glass-card cursor-pointer rounded-xl border border-white/10 bg-slate-900/60 p-6"
                  data-role="Ingeniero de Software" data-selected="false">
           <div class="flex items-center justify-between mb-3">
             <span class="font-mono-code text-xs text-emerald-400">01 / TECNOLOGÍA</span>
             <span class="font-mono-code text-[11px] text-slate-400">Por entregable</span>
           </div>
           <h3 class="text-xl font-bold text-white">Ingenieros de Software</h3>
-          <p class="text-sm text-slate-400 mt-2 leading-relaxed">
+          <p class="text-sm text-slate-300 mt-2 leading-relaxed">
             Sistemas de alto rendimiento (Rust, servidores asíncronos, automatización masiva de datos y arquitectura criptográfica).
           </p>
-          <div class="mt-4 pt-4 border-t border-slate-800/80 text-xs font-mono-code text-slate-300">
+          <div class="mt-4 pt-4 border-t border-white/10 text-xs font-mono-code text-slate-300">
             Honorarios directos por proyecto y entregables técnicos verificados.
           </div>
         </article>
 
-        <article class="role-card cursor-pointer rounded-xl border border-slate-800 bg-slate-900/50 p-6 transition hover:border-slate-600"
+        <article class="role-card mallen-glass-card cursor-pointer rounded-xl border border-white/10 bg-slate-900/60 p-6"
                  data-role="Ejecutivo Comercial" data-selected="false">
           <div class="flex items-center justify-between mb-3">
             <span class="font-mono-code text-xs text-emerald-400">02 / COMERCIAL</span>
             <span class="font-mono-code text-[11px] text-slate-400">Por operación</span>
           </div>
           <h3 class="text-xl font-bold text-white">Ejecutivos Comerciales</h3>
-          <p class="text-sm text-slate-400 mt-2 leading-relaxed">
+          <p class="text-sm text-slate-300 mt-2 leading-relaxed">
             Prospección directa, presentación técnica y cierre de acuerdos con dueños, socios y directores de empresas.
           </p>
-          <div class="mt-4 pt-4 border-t border-slate-800/80 text-xs font-mono-code text-slate-300">
+          <div class="mt-4 pt-4 border-t border-white/10 text-xs font-mono-code text-slate-300">
             Participación directa y generosa por cada operación concretada.
           </div>
         </article>
 
-        <article class="role-card cursor-pointer rounded-xl border border-slate-800 bg-slate-900/50 p-6 transition hover:border-slate-600"
+        <article class="role-card mallen-glass-card cursor-pointer rounded-xl border border-white/10 bg-slate-900/60 p-6"
                  data-role="Reclutador" data-selected="false">
           <div class="flex items-center justify-between mb-3">
             <span class="font-mono-code text-xs text-emerald-400">03 / SELECCIÓN</span>
             <span class="font-mono-code text-[11px] text-slate-400">Talento técnico y comercial</span>
           </div>
           <h3 class="text-xl font-bold text-white">Reclutadores</h3>
-          <p class="text-sm text-slate-400 mt-2 leading-relaxed">
+          <p class="text-sm text-slate-300 mt-2 leading-relaxed">
             Búsqueda, filtrado y evaluación de perfiles de ingeniería, fuerza comercial y operadores multilingües para la expansión de la firma.
           </p>
         </article>
 
-        <article class="role-card cursor-pointer rounded-xl border border-slate-800 bg-slate-900/50 p-6 transition hover:border-slate-600"
+        <article class="role-card mallen-glass-card cursor-pointer rounded-xl border border-white/10 bg-slate-900/60 p-6"
                  data-role="Supervisor" data-selected="false">
           <div class="flex items-center justify-between mb-3">
             <span class="font-mono-code text-xs text-emerald-400">04 / OPERACIÓN</span>
             <span class="font-mono-code text-[11px] text-slate-400">Evaluación por experiencia</span>
           </div>
           <h3 class="text-xl font-bold text-white">Supervisores</h3>
-          <p class="text-sm text-slate-400 mt-2 leading-relaxed">
+          <p class="text-sm text-slate-300 mt-2 leading-relaxed">
             Coordinación de células operativas y comerciales, control de calidad sobre entregables y seguimiento de metas. Consideraremos tu experiencia comprobable en gestión de equipos.
           </p>
         </article>
       </div>
     </section>
 
-    <section class="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+    <!-- Bloque México + Internacional -->
+    <section class="mallen-glass-card rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
       <div>
-        <span class="font-mono-code text-xs uppercase tracking-widest text-emerald-400">OPERACIÓN EN MÉXICO Y EL EXTRANJERO</span>
-        <h3 class="text-xl font-bold text-white mt-1">Español en México + campañas internacionales</h3>
-        <p class="text-sm text-slate-300 mt-2 max-w-2xl">
-          Nuestra operación principal es en <strong>español para todo México</strong>. Si además dominas <strong>inglés, alemán, francés, portugués, neerlandés u otro idioma</strong>, puedes sumarte también a nuestras campañas internacionales activas.
+        <span class="font-mono-code text-xs uppercase tracking-widest text-emerald-400">MÉXICO Y CAMPAÑAS INTERNACIONALES</span>
+        <h3 class="text-xl font-bold text-white mt-1">Operación en español + despliegues multilingües</h3>
+        <p class="text-sm text-slate-300 mt-2 max-w-2xl leading-relaxed">
+          Nuestra operación principal es en <strong class="text-white">español para todo México</strong>. Si además dominas <strong class="text-white">inglés, alemán, francés, portugués, neerlandés u otro idioma</strong>, puedes integrarte también a nuestras campañas internacionales activas.
         </p>
       </div>
-      <div class="font-mono-code text-xs text-emerald-300 border border-emerald-500/30 rounded-lg px-4 py-3 shrink-0 bg-slate-950/60">
+      <div class="font-mono-code text-xs text-emerald-300 border border-emerald-500/30 rounded-lg px-4 py-3 shrink-0 bg-slate-950/70">
         MX · DACH · BENELUX · LATAM
       </div>
     </section>
 
-    <section id="agendar" class="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 sm:p-10">
-      <div class="mb-8 border-b border-slate-800 pb-6">
-        <span class="font-mono-code text-xs uppercase tracking-widest text-emerald-400">02 — REGISTRO Y CITA DIRECTA</span>
+    <!-- Formulario de registro y cita -->
+    <section id="agendar" class="mallen-glass-card rounded-2xl border border-white/10 bg-slate-900/60 p-6 sm:p-10">
+      <div class="mb-8 border-b border-white/10 pb-6">
+        <span class="font-mono-code text-xs uppercase tracking-widest text-emerald-400">02 — REGISTRO Y CITA</span>
         <h2 class="text-2xl font-bold text-white mt-1">Agenda tu entrevista en el sistema</h2>
-        <p class="text-sm text-slate-400 mt-1">
-          Completa tu registro y elige fecha y horario disponible (lunes a viernes, hora CDMX). Recibirás confirmación automática por correo.
+        <p class="text-sm text-slate-300 mt-1">
+          Completa tu registro y elige fecha y horario disponible (lunes a viernes, hora CDMX). Al confirmar recibirás tu folio en pantalla y podrás descargar el evento a tu calendario.
         </p>
       </div>
 
       <form id="talento-form" class="space-y-6">
-        <!-- Honeypot anti-spam -->
         <input type="text" name="website" tabindex="-1" autocomplete="off" class="hidden" aria-hidden="true" />
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
           <div>
-            <label class="block font-mono-code text-xs uppercase text-slate-400 mb-2">Nombre completo *</label>
-            <input type="text" name="nombre" required placeholder="Ej. Alejandro Mendoza"
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none" />
+            <label class="block font-mono-code text-xs uppercase text-slate-300 mb-2">Nombre completo *</label>
+            <input type="text" name="nombre" required maxlength="120" placeholder="Ej. Alejandro Mendoza"
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm" />
           </div>
           <div>
-            <label class="block font-mono-code text-xs uppercase text-slate-400 mb-2">Correo electrónico *</label>
-            <input type="email" name="email" required placeholder="nombre@dominio.com"
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none" />
+            <label class="block font-mono-code text-xs uppercase text-slate-300 mb-2">Correo electrónico *</label>
+            <input type="email" name="email" required maxlength="160" placeholder="nombre@dominio.com"
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm" />
           </div>
           <div>
-            <label class="block font-mono-code text-xs uppercase text-slate-400 mb-2">Teléfono directo *</label>
-            <input type="tel" name="telefono" required placeholder="+52 55 0000 0000"
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none" />
+            <label class="block font-mono-code text-xs uppercase text-slate-300 mb-2">Teléfono directo *</label>
+            <input type="tel" name="telefono" required maxlength="40" placeholder="+52 55 0000 0000"
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm" />
           </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div>
-            <label class="block font-mono-code text-xs uppercase text-slate-400 mb-2">Área de interés *</label>
+            <label class="block font-mono-code text-xs uppercase text-slate-300 mb-2">Área de interés *</label>
             <select name="area" id="area-select" required
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none">
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm">
               <option value="">Selecciona una opción...</option>
               <option value="Ingeniero de Software">01 · Ingeniero de Software</option>
               <option value="Ejecutivo Comercial">02 · Ejecutivo Comercial</option>
@@ -186,87 +214,198 @@
             </select>
           </div>
           <div>
-            <label class="block font-mono-code text-xs uppercase text-slate-400 mb-2">Idiomas *</label>
-            <input type="text" name="idiomas" required value="Español" placeholder="Ej. Español (opcional: Inglés, Alemán...)"
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none" />
+            <label class="block font-mono-code text-xs uppercase text-slate-300 mb-2">Ciudad / País de residencia *</label>
+            <input type="text" name="ubicacion" required maxlength="120" placeholder="Ej. CDMX, México"
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm" />
           </div>
+        </div>
+
+        <!-- Campos dinámicos por área -->
+        <div id="dynamic-fields-box" class="hidden rounded-xl border border-emerald-500/25 bg-slate-950/60 p-5 space-y-4">
+          <div class="font-mono-code text-[11px] uppercase tracking-widest text-emerald-400" id="dynamic-fields-title">
+            FILTRO ESPECÍFICO DEL ÁREA
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="dynamic-fields-grid"></div>
+        </div>
+
+        <!-- Chips de idiomas + texto libre -->
+        <div class="space-y-3">
+          <label class="block font-mono-code text-xs uppercase text-slate-300">Idiomas que dominas *</label>
+          <div class="flex flex-wrap gap-2" id="lang-chips">
+            <button type="button" class="lang-chip px-3 py-1.5 rounded-lg border border-white/15 text-xs font-mono-code text-slate-300 cursor-pointer" data-lang="ES" data-active="true">ES · Español</button>
+            <button type="button" class="lang-chip px-3 py-1.5 rounded-lg border border-white/15 text-xs font-mono-code text-slate-300 cursor-pointer" data-lang="EN" data-active="false">EN · Inglés</button>
+            <button type="button" class="lang-chip px-3 py-1.5 rounded-lg border border-white/15 text-xs font-mono-code text-slate-300 cursor-pointer" data-lang="DE" data-active="false">DE · Alemán</button>
+            <button type="button" class="lang-chip px-3 py-1.5 rounded-lg border border-white/15 text-xs font-mono-code text-slate-300 cursor-pointer" data-lang="FR" data-active="false">FR · Francés</button>
+            <button type="button" class="lang-chip px-3 py-1.5 rounded-lg border border-white/15 text-xs font-mono-code text-slate-300 cursor-pointer" data-lang="PT" data-active="false">PT · Portugués</button>
+            <button type="button" class="lang-chip px-3 py-1.5 rounded-lg border border-white/15 text-xs font-mono-code text-slate-300 cursor-pointer" data-lang="NL" data-active="false">NL · Neerlandés</button>
+            <button type="button" class="lang-chip px-3 py-1.5 rounded-lg border border-white/15 text-xs font-mono-code text-slate-300 cursor-pointer" data-lang="OTRO" data-active="false">OTRO</button>
+          </div>
+          <input type="text" name="idiomas" id="idiomas-input" required maxlength="160" value="Español"
+            placeholder="Nivel o idiomas adicionales (ej. Español nativo, Inglés C1)"
+            class="talento-input w-full rounded-lg px-4 py-3 text-sm" />
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div>
-            <label class="block font-mono-code text-xs uppercase text-slate-400 mb-2">Portafolio / GitHub / LinkedIn (Opcional)</label>
-            <input type="text" name="enlace" placeholder="github.com/usuario o linkedin.com/in/usuario"
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none" />
+            <label class="block font-mono-code text-xs uppercase text-slate-300 mb-2">Portafolio / GitHub / LinkedIn</label>
+            <input type="text" name="enlace" id="enlace-input" maxlength="250" placeholder="github.com/usuario o linkedin.com/in/usuario"
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm" />
           </div>
           <div>
-            <label class="block font-mono-code text-xs uppercase text-slate-400 mb-2">Ciudad / País de residencia *</label>
-            <input type="text" name="ubicacion" required placeholder="Ej. CDMX, México"
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none" />
+            <label class="block font-mono-code text-xs uppercase text-slate-300 mb-2">Nota si tu trabajo está bajo NDA (Opcional)</label>
+            <input type="text" name="nda_nota" maxlength="400" placeholder="Contexto breve si tu código o clientes son confidenciales"
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm" />
           </div>
         </div>
 
         <div>
-          <label class="block font-mono-code text-xs uppercase text-slate-400 mb-2">Resumen concreto de experiencia *</label>
-          <textarea name="resumen" rows="3" required placeholder="Qué has construido, cerrado o dirigido que demuestre resultados reales."
-            class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none"></textarea>
+          <label class="block font-mono-code text-xs uppercase text-slate-300 mb-2">Resumen concreto de experiencia *</label>
+          <textarea name="resumen" rows="3" required maxlength="1000" placeholder="Qué has construido, cerrado o dirigido que demuestre resultados reales."
+            class="talento-input w-full rounded-lg px-4 py-3 text-sm"></textarea>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2 border-t border-slate-800">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5 pt-4 border-t border-white/10">
           <div>
             <label class="block font-mono-code text-xs uppercase text-emerald-400 mb-2">Fecha para cita (Lunes a Viernes) *</label>
             <input type="date" name="fecha_cita" id="fecha-cita" required
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none" />
-            <p id="fecha-hint" class="text-[11px] font-mono-code text-slate-400 mt-1.5"></p>
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm" />
+            <p id="fecha-hint" class="text-[11px] font-mono-code text-amber-300 mt-1.5"></p>
           </div>
           <div>
             <label class="block font-mono-code text-xs uppercase text-emerald-400 mb-2">Horario disponible (Hora CDMX / CST) *</label>
             <select name="hora_cita" id="hora-cita" required
-              class="talento-input w-full rounded-lg px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none">
+              class="talento-input w-full rounded-lg px-4 py-3 text-sm">
               <option value="">Selecciona primero una fecha...</option>
             </select>
           </div>
         </div>
 
-        <div class="flex items-start gap-3 text-xs text-slate-400">
-          <input type="checkbox" id="acepta-modelo" name="acepta_modelo" value="true" required class="mt-0.5 cursor-pointer" />
-          <label for="acepta-modelo" class="cursor-pointer">
-            Confirmo que entiendo y acepto que la colaboración con FIRMA MALLEN® opera bajo esquema mercantil por resultados, proyectos o participación directa, sin nómina fija.
-          </label>
+        <div class="space-y-3 text-xs text-slate-300">
+          <div class="flex items-start gap-3">
+            <input type="checkbox" id="acepta-modelo" name="acepta_modelo" value="true" required class="mt-0.5 cursor-pointer" />
+            <label for="acepta-modelo" class="cursor-pointer">
+              Confirmo que entiendo y acepto que la colaboración con FIRMA MALLEN® opera bajo esquema mercantil por resultados, proyectos o participación directa, sin nómina fija.
+            </label>
+          </div>
+          <div class="flex items-start gap-3">
+            <input type="checkbox" id="acepta-privacidad" name="acepta_privacidad" value="true" required class="mt-0.5 cursor-pointer" />
+            <label for="acepta-privacidad" class="cursor-pointer">
+              Acepto el <a href="/privacidad" target="_blank" rel="noopener noreferrer" class="text-emerald-400 underline">Aviso de Privacidad</a> para fines exclusivos de selección (los perfiles no seleccionados se depuran a los 90 días; puedes ejercer tus <a href="/derechos-arco" target="_blank" rel="noopener noreferrer" class="text-emerald-400 underline">Derechos ARCO</a> en cualquier momento).
+            </label>
+          </div>
         </div>
 
         <button type="submit" id="submit-btn"
-          class="w-full sm:w-auto px-8 py-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm tracking-wide transition cursor-pointer">
+          class="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-bold text-sm tracking-wide transition cursor-pointer shadow-lg">
           Confirmar registro y agendar cita
         </button>
 
-        <div id="form-feedback" class="hidden rounded-lg p-4 text-sm font-mono-code"></div>
+        <div id="form-feedback" class="hidden rounded-xl p-5 text-sm font-mono-code space-y-3"></div>
       </form>
+    </section>
+
+    <!-- FAQ Breve -->
+    <section class="space-y-4">
+      <div class="font-mono-code text-xs uppercase tracking-widest text-slate-400">03 — PREGUNTAS FRECUENTES</div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="rounded-xl border border-white/10 bg-slate-900/50 p-5">
+          <h4 class="font-bold text-sm text-white">¿Cómo se liquidan los honorarios o participaciones?</h4>
+          <p class="text-xs text-slate-400 mt-2 leading-relaxed">Directamente por entregable técnico validado, operación cerrada o incorporación efectiva, según las condiciones acordadas por escrito al integrarte.</p>
+        </div>
+        <div class="rounded-xl border border-white/10 bg-slate-900/50 p-5">
+          <h4 class="font-bold text-sm text-white">¿Se firma contrato y confidencialidad?</h4>
+          <p class="text-xs text-slate-400 mt-2 leading-relaxed">Sí. Toda colaboración se formaliza mediante contrato de prestación de servicios profesionales independientes y acuerdo de confidencialidad (NDA).</p>
+        </div>
+        <div class="rounded-xl border border-white/10 bg-slate-900/50 p-5">
+          <h4 class="font-bold text-sm text-white">¿Cómo se realiza la entrevista?</h4>
+          <p class="text-xs text-slate-400 mt-2 leading-relaxed">Es una sesión directa de 20 minutos en el horario que reservaste. Te contactaremos al teléfono o correo registrado minutos antes de la hora agendada.</p>
+        </div>
+        <div class="rounded-xl border border-white/10 bg-slate-900/50 p-5">
+          <h4 class="font-bold text-sm text-white">¿Es obligatorio hablar otro idioma?</h4>
+          <p class="text-xs text-slate-400 mt-2 leading-relaxed">No. Nuestra operación principal es en español para todo México. Dominar otro idioma únicamente te abre acceso adicional a campañas internacionales.</p>
+        </div>
+      </div>
     </section>
   </main>
 
-  <footer class="border-t border-slate-800/80 py-8 px-6 text-center text-xs font-mono-code text-slate-500">
+  <footer class="border-t border-white/10 py-8 px-6 text-center text-xs font-mono-code text-slate-400 relative z-10">
     © 2026 FIRMA MALLEN® · INGENIERÍA LEGAL PREVENTIVA · mallen.lat
   </footer>
 
   <script>
     (function () {
       const SLOTS = ['10:00', '11:30', '13:00', '16:00', '17:30', '19:00'];
-      const themeBtn = document.getElementById('talento-theme-btn');
+      const FORM_LOADED_AT = Math.floor(Date.now() / 1000);
+      const SOURCE_CHANNEL = new URLSearchParams(window.location.search).get('src') || 'directo';
+
       const fechaInput = document.getElementById('fecha-cita');
       const fechaHint = document.getElementById('fecha-hint');
       const horaSelect = document.getElementById('hora-cita');
       const areaSelect = document.getElementById('area-select');
+      const idiomasInput = document.getElementById('idiomas-input');
+      const dynBox = document.getElementById('dynamic-fields-box');
+      const dynTitle = document.getElementById('dynamic-fields-title');
+      const dynGrid = document.getElementById('dynamic-fields-grid');
       const form = document.getElementById('talento-form');
       const submitBtn = document.getElementById('submit-btn');
       const fb = document.getElementById('form-feedback');
 
-      if (themeBtn) {
-        themeBtn.addEventListener('click', function () {
-          if (typeof window.toggleMallenTheme === 'function') window.toggleMallenTheme();
+      const DYNAMIC_CONFIG = {
+        'Ingeniero de Software': [
+          { key: 'stack', label: 'Lenguajes / Stack principal', placeholder: 'Ej. Rust, TypeScript, SQLite, Linux' },
+          { key: 'proyecto_prod', label: 'Sistema en producción más complejo', placeholder: 'Breve descripción de arquitectura o escala' }
+        ],
+        'Ejecutivo Comercial': [
+          { key: 'anos_ventas', label: 'Años en ventas corporativas', placeholder: 'Ej. 4 años cerrando con directores' },
+          { key: 'ticket_promedio', label: 'Ticket promedio que has cerrado', placeholder: 'Ej. $15,000 – $80,000 MXN' }
+        ],
+        'Reclutador': [
+          { key: 'volumen_mes', label: 'Vacantes cerradas por mes (promedio)', placeholder: 'Ej. 6 a 10 posiciones mensuales' },
+          { key: 'perfiles_clave', label: 'Tipos de perfiles que has colocado', placeholder: 'Ej. Desarrolladores, ventas corporativas' }
+        ],
+        'Supervisor': [
+          { key: 'tamano_equipo', label: 'Equipo más grande que has dirigido', placeholder: 'Ej. 15 operadores comerciales y técnicos' },
+          { key: 'metricas_clave', label: 'Métricas que controlabas', placeholder: 'Ej. Conversión, calidad, cumplimiento de metas' }
+        ]
+      };
+
+      function renderDynamicFields(area) {
+        dynGrid.textContent = '';
+        const fields = DYNAMIC_CONFIG[area];
+        if (!fields) {
+          dynBox.classList.add('hidden');
+          return;
+        }
+        dynTitle.textContent = 'FILTRO ESPECÍFICO · ' + area.toUpperCase();
+        fields.forEach(function (f) {
+          const wrap = document.createElement('div');
+          const lbl = document.createElement('label');
+          lbl.className = 'block font-mono-code text-xs uppercase text-slate-300 mb-2';
+          lbl.textContent = f.label;
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.dataset.extraKey = f.key;
+          inp.maxLength = 200;
+          inp.placeholder = f.placeholder;
+          inp.className = 'talento-input w-full rounded-lg px-4 py-2.5 text-sm';
+          wrap.appendChild(lbl);
+          wrap.appendChild(inp);
+          dynGrid.appendChild(wrap);
         });
+        dynBox.classList.remove('hidden');
       }
 
-      // Fecha y hora actual en CDMX (America/Mexico_City)
+      // Chips de idiomas
+      document.querySelectorAll('.lang-chip').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const active = btn.dataset.active === 'true';
+          btn.dataset.active = active ? 'false' : 'true';
+          const selected = Array.from(document.querySelectorAll('.lang-chip[data-active="true"]'))
+            .map(b => b.textContent.split('·')[1] ? b.textContent.split('·')[1].trim() : b.dataset.lang);
+          if (selected.length > 0) idiomasInput.value = selected.join(', ');
+        });
+      });
+
       function getCdmxNow() {
         const fmt = new Intl.DateTimeFormat('en-CA', {
           timeZone: 'America/Mexico_City',
@@ -290,7 +429,7 @@
       }
 
       async function refreshSlots(dateStr) {
-        horaSelect.innerHTML = '';
+        horaSelect.textContent = '';
         fechaHint.textContent = '';
 
         if (!dateStr) {
@@ -300,7 +439,6 @@
           horaSelect.appendChild(opt);
           return;
         }
-
         if (isWeekend(dateStr)) {
           fechaHint.textContent = 'Las entrevistas se agendan de lunes a viernes. Elige un día hábil.';
           fechaInput.value = '';
@@ -352,39 +490,53 @@
         }
       }
 
-      if (fechaInput) {
-        fechaInput.addEventListener('change', function () {
-          refreshSlots(fechaInput.value);
-        });
-      }
+      if (fechaInput) fechaInput.addEventListener('change', function () { refreshSlots(fechaInput.value); });
+      if (areaSelect) areaSelect.addEventListener('change', function () { renderDynamicFields(areaSelect.value); });
 
-      // Selección de tarjetas sin onclick inline
       document.querySelectorAll('.role-card').forEach(function (card) {
         card.addEventListener('click', function () {
           document.querySelectorAll('.role-card').forEach(c => c.dataset.selected = 'false');
           card.dataset.selected = 'true';
-          if (areaSelect) areaSelect.value = card.dataset.role || '';
+          const role = card.dataset.role || '';
+          if (areaSelect) areaSelect.value = role;
+          renderDynamicFields(role);
           const target = document.getElementById('agendar');
           if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
       });
 
-      function showFeedback(isError, lines) {
-        fb.classList.remove('hidden');
-        fb.className = isError
-          ? 'rounded-lg p-4 text-sm font-mono-code border border-red-500/40 bg-red-950/30 text-red-300'
-          : 'rounded-lg p-4 text-sm font-mono-code border border-emerald-500/40 bg-emerald-950/30 text-emerald-300';
-        fb.textContent = '';
-        lines.forEach(function (part, idx) {
-          if (idx > 0) fb.appendChild(document.createElement('br'));
-          if (part.bold) {
-            const strong = document.createElement('strong');
-            strong.textContent = part.text;
-            fb.appendChild(strong);
-          } else {
-            fb.appendChild(document.createTextNode(part.text));
-          }
-        });
+      function downloadIcs(folio, area, fecha, hora) {
+        const [y, m, d] = fecha.split('-').map(Number);
+        const [hh, mm] = hora.split(':').map(Number);
+        // CDMX = UTC-6 fijo
+        const startUtc = new Date(Date.UTC(y, m - 1, d, hh + 6, mm, 0));
+        const endUtc = new Date(startUtc.getTime() + 20 * 60 * 1000);
+        const fmtIcs = dt => dt.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+
+        const ics = [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//FIRMA MALLEN//Talento//ES',
+          'BEGIN:VEVENT',
+          'UID:' + folio + '@mallen.lat',
+          'DTSTAMP:' + fmtIcs(new Date()),
+          'DTSTART:' + fmtIcs(startUtc),
+          'DTEND:' + fmtIcs(endUtc),
+          'SUMMARY:Entrevista FIRMA MALLEN (' + area + ') - ' + folio,
+          'DESCRIPTION:Folio: ' + folio + '\\nArea: ' + area + '\\nHora CDMX: ' + hora + ' hrs\\nTe contactaremos al telefono/correo registrado minutos antes.',
+          'END:VEVENT',
+          'END:VCALENDAR'
+        ].join('\r\n');
+
+        const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'Cita_Firma_Mallen_' + folio + '.ics';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
       }
 
       form.addEventListener('submit', async function (e) {
@@ -394,18 +546,30 @@
         fb.classList.add('hidden');
 
         const fd = new FormData(form);
+        const extra = {};
+        dynGrid.querySelectorAll('input[data-extra-key]').forEach(function (inp) {
+          if (inp.value.trim()) extra[inp.dataset.extraKey] = inp.value.trim();
+        });
+        const tags = Array.from(document.querySelectorAll('.lang-chip[data-active="true"]')).map(b => b.dataset.lang);
+
         const payload = {
           nombre: (fd.get('nombre') || '').toString().trim(),
           email: (fd.get('email') || '').toString().trim(),
           telefono: (fd.get('telefono') || '').toString().trim(),
           area: (fd.get('area') || '').toString().trim(),
           idiomas: (fd.get('idiomas') || '').toString().trim(),
+          idiomas_tags: tags.length ? tags : ['ES'],
           enlace: (fd.get('enlace') || '').toString().trim(),
+          nda_nota: (fd.get('nda_nota') || '').toString().trim(),
+          extra_json: extra,
           ubicacion: (fd.get('ubicacion') || '').toString().trim(),
           resumen: (fd.get('resumen') || '').toString().trim(),
           fecha_cita: (fd.get('fecha_cita') || '').toString().trim(),
           hora_cita: (fd.get('hora_cita') || '').toString().trim(),
+          source_channel: SOURCE_CHANNEL,
           acepta_modelo: Boolean(document.getElementById('acepta-modelo')?.checked),
+          acepta_privacidad: Boolean(document.getElementById('acepta-privacidad')?.checked),
+          form_loaded_at: FORM_LOADED_AT,
           website: (fd.get('website') || '').toString().trim()
         };
 
@@ -423,22 +587,51 @@
           let json = null;
           try { json = JSON.parse(raw); } catch (_) {}
 
+          fb.classList.remove('hidden');
+          fb.textContent = '';
+
           if (res.ok && json && json.ok) {
-            showFeedback(false, [
-              { text: '✓ CITA CONFIRMADA · FOLIO: ' + (json.folio || ''), bold: true },
-              { text: 'Fecha: ' + payload.fecha_cita + ' a las ' + payload.hora_cita + ' hrs (CDMX). Conserva tu folio.', bold: false }
-            ]);
+            fb.className = 'rounded-xl p-5 text-sm font-mono-code border border-emerald-500/40 bg-emerald-950/30 text-emerald-300 space-y-3';
+            const title = document.createElement('div');
+            const strong = document.createElement('strong');
+            strong.textContent = '✓ CITA CONFIRMADA · FOLIO: ' + (json.folio || '');
+            title.appendChild(strong);
+            fb.appendChild(title);
+
+            const detail = document.createElement('div');
+            detail.textContent = 'Fecha: ' + payload.fecha_cita + ' a las ' + payload.hora_cita + ' hrs (CDMX). Te contactaremos al teléfono o correo registrado minutos antes de la entrevista.';
+            fb.appendChild(detail);
+
+            if (json.warning) {
+              const warn = document.createElement('div');
+              warn.className = 'text-amber-300 text-xs';
+              warn.textContent = json.warning;
+              fb.appendChild(warn);
+            }
+
+            const icsBtn = document.createElement('button');
+            icsBtn.type = 'button';
+            icsBtn.className = 'px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer';
+            icsBtn.textContent = '📅 Agregar a mi calendario (.ics)';
+            icsBtn.addEventListener('click', function () {
+              downloadIcs(json.folio || 'MLN', payload.area, payload.fecha_cita, payload.hora_cita);
+            });
+            fb.appendChild(icsBtn);
+
             form.reset();
             document.querySelectorAll('.role-card').forEach(c => c.dataset.selected = 'false');
+            renderDynamicFields('');
             refreshSlots('');
           } else {
-            const msg = (json && json.error)
+            fb.className = 'rounded-xl p-5 text-sm font-mono-code border border-red-500/40 bg-red-950/30 text-red-300';
+            fb.textContent = (json && json.error)
               ? json.error
               : 'No fue posible registrar la cita (HTTP ' + res.status + '). Intenta con otro horario.';
-            showFeedback(true, [{ text: msg, bold: false }]);
           }
         } catch (_) {
-          showFeedback(true, [{ text: 'Error de conexión con el servidor. Intenta de nuevo en unos segundos.', bold: false }]);
+          fb.classList.remove('hidden');
+          fb.className = 'rounded-xl p-5 text-sm font-mono-code border border-red-500/40 bg-red-950/30 text-red-300';
+          fb.textContent = 'Error de conexión con el servidor. Intenta de nuevo en unos segundos.';
         } finally {
           submitBtn.disabled = false;
           submitBtn.textContent = 'Confirmar registro y agendar cita';
