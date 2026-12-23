@@ -995,7 +995,7 @@
         pill.onclick = function () { buildFullScreenGateway(true); };
         pill.style.cssText = "position:fixed;bottom:18px;left:18px;z-index:9990;background:#0f172a;color:#38bdf8;border:1px solid #334155;border-radius:999px;padding:8px 16px;font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;cursor:pointer;box-shadow:0 10px 25px rgba(0,0,0,0.5);";
         pill.textContent = "México (es-MX) • Cambiar País / DACH & Benelux";
-        document.body.appendChild(pill);
+        // document.body.appendChild(pill); // Flotante desactivado: queda solo el selector inferior
     }
 
     function renderEuCountryPortalPage() {
