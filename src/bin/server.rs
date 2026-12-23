@@ -5857,9 +5857,9 @@ async fn handle_talento_agendar_route(
                 "TALENTO",
             )
             .await;
-            let final_status = if alert_res.is_ok() { "SENT" } else { "FAILED" };
-            if let Err(e) = &alert_res {
-                eprintln!("[talento] Error enviando alerta {}: {:?}", alert.folio, e);
+            let final_status = if alert_res { "SENT" } else { "FAILED" };
+            if !alert_res {
+                eprintln!("[talento] Error enviando alerta {} a {}", alert.folio, to_addr);
             }
             worker_inegi_engine::modules::talento::mark_alert_status(&state_bg.db.pool, &alert.folio, final_status).await;
         });
